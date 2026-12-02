@@ -8,6 +8,7 @@ import com.axone_io.ignition.git.managers.GitManager;
 import com.axone_io.ignition.git.managers.GitProjectManager;
 import com.axone_io.ignition.git.managers.GitTagManager;
 import com.axone_io.ignition.git.managers.GitThemeManager;
+import com.axone_io.ignition.git.managers.ResavedResources;
 import com.axone_io.ignition.git.managers.StartupTagImporter;
 import com.axone_io.ignition.git.records.GitProjectsConfigRecord;
 import com.axone_io.ignition.git.records.GitReposUsersRecord;
@@ -216,7 +217,8 @@ public class GitCommissioningUtils {
 
     /**
      * Syncs an existing project to the state defined in git.yaml.
-     * Stashes local changes, fetches, switches branch if needed, pulls, and re-imports.
+     * Fetches, switches branch if needed (stashing local changes first), restores files Ignition
+     * re-saved without changing their content, pulls, and re-imports.
      */
     private static void syncExistingProject(GitCommissioningConfig config) {
         String projectName = config.getIgnitionProjectName();
@@ -275,7 +277,13 @@ public class GitCommissioningUtils {
                 checkout.call();
             }
 
-            // 4. Pull latest on the (now) configured branch.
+            // 4. Undo Ignition's re-saves of resource.json and project.json. Every import below
+            //    rewrites them in Ignition's own format without changing their content, and a
+            //    pull whose commit touches one of them would otherwise fail on the "local change"
+            //    and leave this project on its old commit. Real edits are left in place.
+            ResavedResources.restore(git);
+
+            // 5. Pull latest on the (now) configured branch.
             String activeBranch = git.getRepository().getBranch();
             logger.info("Pulling latest changes for project '" + projectName + "' on branch '" + activeBranch + "'...");
             PullCommand pull = git.pull().setRemote(remoteName).setRemoteBranchName(activeBranch);
@@ -283,7 +291,7 @@ public class GitCommissioningUtils {
             PullResult pullResult = pull.call();
             logger.info("Pull result for project '" + projectName + "': " + (pullResult.isSuccessful() ? "success" : "failed"));
 
-            // 5. Re-import project resources
+            // 6. Re-import project resources
             importProjectResources(config);
 
             logger.info("Sync complete for project '" + projectName + "'.");
