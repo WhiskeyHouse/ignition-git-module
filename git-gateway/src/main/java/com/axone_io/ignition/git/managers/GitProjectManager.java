@@ -326,7 +326,8 @@ public class GitProjectManager {
      * The allowlist is the gateway's registered modules, so an import that runs before a module
      * has registered would drop that module's resources, and the redundancy sync would send them
      * to the backup as deletions. Aborting before anything is built leaves the project as it is.
-     * .git is never walked and symlinks are not followed. Each dir's walk lists names only and
+     * Dot-folders (.git, .github, ...) are never walked: Ignition rejects dot-named resource
+     * folders, so no module id starts with a dot. Symlinks are not followed. Each dir's walk lists names only and
      * stops at the first resource.json. A dir that cannot be listed also aborts the import.
      */
     static void refuseSkippedResourceDirs(Path projectPath, Set<String> moduleIds) {
@@ -337,7 +338,7 @@ public class GitProjectManager {
         List<String> offending = new ArrayList<>();
         for (File dir : topLevel) {
             if (Files.isDirectory(dir.toPath(), LinkOption.NOFOLLOW_LINKS) && !moduleIds.contains(dir.getName())
-                    && !".git".equals(dir.getName()) && containsResourceJson(dir)) {
+                    && !dir.getName().startsWith(".") && containsResourceJson(dir)) {
                 offending.add(dir.getName());
             }
         }
