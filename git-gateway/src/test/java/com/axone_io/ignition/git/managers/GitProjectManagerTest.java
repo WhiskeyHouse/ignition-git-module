@@ -273,6 +273,48 @@ public class GitProjectManagerTest {
     }
 
     /**
+     * A project repo can hold a whole fixture project under .github/ (WHK-Global keeps a CI test
+     * project there), so a dot-folder can hold resource.json files. Ignition rejects dot-named
+     * resource folders, so no module id starts with a dot and such a folder can never be a
+     * module that has not registered yet. It is skipped without aborting the import.
+     */
+    @Test
+    public void dotFoldersWithResourcesDoNotAbort() throws Exception {
+        Path dir = tmp.newFolder("project").toPath();
+        Path fixture = dir.resolve(".github/ci/fixtures/projects/AgentE2E");
+        write(fixture.resolve("project.json"), "{\"title\":\"AgentE2E\"}");
+        write(fixture.resolve("com.inductiveautomation.perspective/page-config/resource.json"), RESOURCE_JSON);
+        write(dir.resolve(".hidden/ignition/script-python/x/resource.json"), RESOURCE_JSON);
+        writeView(dir.resolve("com.inductiveautomation.perspective/views/Main"));
+
+        Set<Resource> resources = GitProjectManager.importFromFolder(dir, "TestProject", MODULE_IDS);
+
+        assertFalse(find(resources, "Main").isFolder());
+        for (Resource r : resources) {
+            assertFalse("nothing under a dot-folder is imported: " + r.getResourcePath(),
+                    r.getResourcePath().getPath().toString().contains("AgentE2E"));
+        }
+    }
+
+    /**
+     * Only dot-folders are exempt. Any other top-level folder that is not a registered module
+     * id and holds a resource.json still stops the import, like a stray copy of the project.
+     */
+    @Test
+    public void nonModuleFolderWithResourcesStillAborts() throws Exception {
+        Path dir = tmp.newFolder("project").toPath();
+        writeView(dir.resolve("com.inductiveautomation.perspective/views/Main"));
+        write(dir.resolve("stray-copy/ignition/script-python/x/resource.json"), RESOURCE_JSON);
+
+        try {
+            GitProjectManager.importFromFolder(dir, "TestProject", MODULE_IDS);
+            fail("import must abort when a non-module folder holds resources");
+        } catch (IllegalStateException e) {
+            assertTrue("message names the folder: " + e.getMessage(), e.getMessage().contains("stray-copy"));
+        }
+    }
+
+    /**
      * Dirs without any resource.json (.github, docs, tags, ...) are still skipped silently.
      */
     @Test

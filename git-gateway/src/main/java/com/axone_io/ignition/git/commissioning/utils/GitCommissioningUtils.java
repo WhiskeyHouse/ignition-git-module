@@ -109,102 +109,11 @@ public class GitCommissioningUtils {
 //                GitCommissioningConfig projectConfigs = parseConfigLines(yamlBytes);
 
                 if (projectConfigs != null) {
-                    for (ProjectConfig projectConfig : projectConfigs.getProjects()) {
-                        GitCommissioningConfig gitConfig = new GitCommissioningConfig();
-                        gitConfig.loadFromProjectConfig(projectConfig);
-
-                        config = gitConfig;
-
-                        if (config.getRepoURI() == null || config.getRepoBranch() == null
-                                || config.getIgnitionProjectName() == null || config.getIgnitionUserName() == null
-                                || config.getUserName() == null || (config.getUserPassword() == null && config.getSshKey() == null)
-                                || config.getUserEmail() == null) {
-                            throw new RuntimeException("Incomplete git configuration file.");
-                        }
-
-                        // Ensure config and user records exist even if the project already exists
-                        PersistenceInterface persistenceInterface = context.getPersistenceInterface();
-                        SQuery<GitProjectsConfigRecord> configQuery = new SQuery<>(GitProjectsConfigRecord.META).eq(GitProjectsConfigRecord.ProjectName, config.getIgnitionProjectName());
-                        GitProjectsConfigRecord projectsConfigRecord = persistenceInterface.queryOne(configQuery);
-
-                        // Resolve secret from env var (direct value) or file path (legacy)
-                        resolveSecretFromEnv(config, projectsConfigRecord != null && projectsConfigRecord.isSSHAuthentication());
-
-                        if (projectsConfigRecord == null) {
-                            // Create new config record
-                            projectsConfigRecord = persistenceInterface.createNew(GitProjectsConfigRecord.META);
-                            projectsConfigRecord.setProjectName(config.getIgnitionProjectName());
-                            projectsConfigRecord.setURI(config.getRepoURI());
-
-                            if (config.getSshKey() == null && config.getUserPassword() == null) {
-                                throw new Exception("Git User Password or SSHKey not configured.");
-                            }
-                            persistenceInterface.save(projectsConfigRecord);
-                            logger.info("Created GitProjectsConfigRecord for '" + config.getIgnitionProjectName() + "'.");
-                        }
-
-                        // Always sync production mode settings from YAML (applies to both new and existing records)
-                        projectsConfigRecord.setProductionMode(config.isProductionMode());
-                        projectsConfigRecord.setProductionBranch(config.getProductionBranch());
-                        projectsConfigRecord.setProductionTagPattern(config.getProductionTagPattern());
-                        persistenceInterface.save(projectsConfigRecord);
-
-                        // Ensure user record exists for this project
-                        SQuery<GitReposUsersRecord> userQuery = new SQuery<>(GitReposUsersRecord.META).eq(GitReposUsersRecord.ProjectId, projectsConfigRecord.getId());
-                        if (persistenceInterface.queryOne(userQuery) == null) {
-                            logger.info("Creating missing GitReposUsersRecord for project '" + config.getIgnitionProjectName() + "'.");
-
-                            GitReposUsersRecord reposUsersRecord = persistenceInterface.createNew(GitReposUsersRecord.META);
-                            reposUsersRecord.setUserName(config.getUserName());
-                            reposUsersRecord.setIgnitionUser(config.getIgnitionUserName());
-                            reposUsersRecord.setProjectId(projectsConfigRecord.getId());
-
-                            // Only set encrypted fields if they have valid values
-                            // EncodedStringField cannot accept placeholder text like "<not used>"
-                            if (projectsConfigRecord.isSSHAuthentication()) {
-                                String sshKey = config.getSshKey();
-                                if (sshKey != null && !sshKey.trim().isEmpty() && !sshKey.trim().equals("<not used>")) {
-                                    reposUsersRecord.setSSHKey(sshKey.trim());
-                                }
-                            } else {
-                                String password = config.getUserPassword();
-                                if (password != null && !password.trim().isEmpty() && !password.trim().equals("<not used>")) {
-                                    reposUsersRecord.setPassword(password.trim());
-                                }
-                            }
-                            reposUsersRecord.setEmail(config.getUserEmail());
-                            persistenceInterface.save(reposUsersRecord);
-                        }
-
-                        // If the project already exists, sync it rather than re-cloning
-                        if (projectManager.getNames().contains(gitConfig.getIgnitionProjectName())) {
-                            logger.info("Project '" + config.getIgnitionProjectName() + "' already exists, syncing...");
-                            syncExistingProject(config);
-                            continue;
-                        }
-
-                        // Create new project — catch "already exists" as a fallback in case
-                        // getNames() didn't include it (observed in some Ignition versions)
-                        try {
-                            projectManager.create(config.getIgnitionProjectName(), new ResourceCollectionManifest(config.getIgnitionProjectName(), "", false, config.isIgnitionProjectInheritable(), config.getIgnitionProjectParentName()), new ArrayList<>());
-                        } catch (Exception createEx) {
-                            String msg = createEx.getMessage() != null ? createEx.getMessage() : "";
-                            if (msg.contains("already exists") || createEx.getClass().getSimpleName().contains("Conflict")) {
-                                logger.warn("Project '" + config.getIgnitionProjectName() + "' already exists (missed by getNames check), falling back to sync.");
-                                syncExistingProject(config);
-                                continue;
-                            }
-                            throw createEx;
-                        }
-
-                        Path projectDir = getProjectFolderPath(config.getIgnitionProjectName());
-                        clearDirectory(projectDir);
-
-                        // CLONE PROJECT
-                        cloneRepo(config.getIgnitionProjectName(), config.getIgnitionUserName(), config.getRepoURI(), config.getRepoBranch());
-
-                        // IMPORT PROJECT AND RESOURCES
-                        importProjectResources(config);
+                    List<String> failed = commissionEach(projectConfigs.getProjects(),
+                            projectConfig -> commissionProject(projectConfig, projectManager));
+                    if (!failed.isEmpty()) {
+                        logger.error("Commissioning failed for " + failed.size() + " project(s): " + failed
+                                + ". The other projects in git.yaml were still commissioned.");
                     }
                 }
             } else {
@@ -213,6 +122,130 @@ public class GitCommissioningUtils {
         } catch (Exception e) {
             logger.error("An error occurred while git configuration settings up from the provided YAML.", e);
         }
+    }
+
+    /** One commissioning step for one git.yaml project entry. */
+    interface ProjectStep {
+        void run(ProjectConfig projectConfig) throws Exception;
+    }
+
+    /**
+     * Runs {@code step} for every project in git.yaml order. A project that fails is logged
+     * and the rest still run, so one bad project can't leave every later project unimported.
+     *
+     * @return the names of the projects that failed, in order
+     */
+    static List<String> commissionEach(List<ProjectConfig> projects, ProjectStep step) {
+        List<String> failed = new ArrayList<>();
+        for (ProjectConfig projectConfig : projects) {
+            try {
+                step.run(projectConfig);
+            } catch (Exception e) {
+                String name = projectConfig.getIgnition_projectName();
+                logger.error("Commissioning project '" + name + "' failed; continuing with the next project.", e);
+                failed.add(name);
+            }
+        }
+        return failed;
+    }
+
+    /** Commissions one git.yaml project entry: records, then sync or clone and import. */
+    private static void commissionProject(ProjectConfig projectConfig, ProjectManager projectManager) throws Exception {
+        GitCommissioningConfig gitConfig = new GitCommissioningConfig();
+        gitConfig.loadFromProjectConfig(projectConfig);
+
+        config = gitConfig;
+
+        if (config.getRepoURI() == null || config.getRepoBranch() == null
+                || config.getIgnitionProjectName() == null || config.getIgnitionUserName() == null
+                || config.getUserName() == null || (config.getUserPassword() == null && config.getSshKey() == null)
+                || config.getUserEmail() == null) {
+            throw new RuntimeException("Incomplete git configuration file.");
+        }
+
+        // Ensure config and user records exist even if the project already exists
+        PersistenceInterface persistenceInterface = context.getPersistenceInterface();
+        SQuery<GitProjectsConfigRecord> configQuery = new SQuery<>(GitProjectsConfigRecord.META).eq(GitProjectsConfigRecord.ProjectName, config.getIgnitionProjectName());
+        GitProjectsConfigRecord projectsConfigRecord = persistenceInterface.queryOne(configQuery);
+
+        // Resolve secret from env var (direct value) or file path (legacy)
+        resolveSecretFromEnv(config, projectsConfigRecord != null && projectsConfigRecord.isSSHAuthentication());
+
+        if (projectsConfigRecord == null) {
+            // Create new config record
+            projectsConfigRecord = persistenceInterface.createNew(GitProjectsConfigRecord.META);
+            projectsConfigRecord.setProjectName(config.getIgnitionProjectName());
+            projectsConfigRecord.setURI(config.getRepoURI());
+
+            if (config.getSshKey() == null && config.getUserPassword() == null) {
+                throw new Exception("Git User Password or SSHKey not configured.");
+            }
+            persistenceInterface.save(projectsConfigRecord);
+            logger.info("Created GitProjectsConfigRecord for '" + config.getIgnitionProjectName() + "'.");
+        }
+
+        // Always sync production mode settings from YAML (applies to both new and existing records)
+        projectsConfigRecord.setProductionMode(config.isProductionMode());
+        projectsConfigRecord.setProductionBranch(config.getProductionBranch());
+        projectsConfigRecord.setProductionTagPattern(config.getProductionTagPattern());
+        persistenceInterface.save(projectsConfigRecord);
+
+        // Ensure user record exists for this project
+        SQuery<GitReposUsersRecord> userQuery = new SQuery<>(GitReposUsersRecord.META).eq(GitReposUsersRecord.ProjectId, projectsConfigRecord.getId());
+        if (persistenceInterface.queryOne(userQuery) == null) {
+            logger.info("Creating missing GitReposUsersRecord for project '" + config.getIgnitionProjectName() + "'.");
+
+            GitReposUsersRecord reposUsersRecord = persistenceInterface.createNew(GitReposUsersRecord.META);
+            reposUsersRecord.setUserName(config.getUserName());
+            reposUsersRecord.setIgnitionUser(config.getIgnitionUserName());
+            reposUsersRecord.setProjectId(projectsConfigRecord.getId());
+
+            // Only set encrypted fields if they have valid values
+            // EncodedStringField cannot accept placeholder text like "<not used>"
+            if (projectsConfigRecord.isSSHAuthentication()) {
+                String sshKey = config.getSshKey();
+                if (sshKey != null && !sshKey.trim().isEmpty() && !sshKey.trim().equals("<not used>")) {
+                    reposUsersRecord.setSSHKey(sshKey.trim());
+                }
+            } else {
+                String password = config.getUserPassword();
+                if (password != null && !password.trim().isEmpty() && !password.trim().equals("<not used>")) {
+                    reposUsersRecord.setPassword(password.trim());
+                }
+            }
+            reposUsersRecord.setEmail(config.getUserEmail());
+            persistenceInterface.save(reposUsersRecord);
+        }
+
+        // If the project already exists, sync it rather than re-cloning
+        if (projectManager.getNames().contains(gitConfig.getIgnitionProjectName())) {
+            logger.info("Project '" + config.getIgnitionProjectName() + "' already exists, syncing...");
+            syncExistingProject(config);
+            return;
+        }
+
+        // Create new project — catch "already exists" as a fallback in case
+        // getNames() didn't include it (observed in some Ignition versions)
+        try {
+            projectManager.create(config.getIgnitionProjectName(), new ResourceCollectionManifest(config.getIgnitionProjectName(), "", false, config.isIgnitionProjectInheritable(), config.getIgnitionProjectParentName()), new ArrayList<>());
+        } catch (Exception createEx) {
+            String msg = createEx.getMessage() != null ? createEx.getMessage() : "";
+            if (msg.contains("already exists") || createEx.getClass().getSimpleName().contains("Conflict")) {
+                logger.warn("Project '" + config.getIgnitionProjectName() + "' already exists (missed by getNames check), falling back to sync.");
+                syncExistingProject(config);
+                return;
+            }
+            throw createEx;
+        }
+
+        Path projectDir = getProjectFolderPath(config.getIgnitionProjectName());
+        clearDirectory(projectDir);
+
+        // CLONE PROJECT
+        cloneRepo(config.getIgnitionProjectName(), config.getIgnitionUserName(), config.getRepoURI(), config.getRepoBranch());
+
+        // IMPORT PROJECT AND RESOURCES
+        importProjectResources(config);
     }
 
     /**
