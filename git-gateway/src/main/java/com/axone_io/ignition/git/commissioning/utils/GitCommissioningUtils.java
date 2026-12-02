@@ -27,6 +27,7 @@ import simpleorm.dataset.SQuery;
 
 import java.io.*;
 import java.lang.reflect.Field;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -34,6 +35,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import static com.axone_io.ignition.git.GatewayHook.context;
 import static com.axone_io.ignition.git.managers.GitManager.*;
@@ -149,6 +151,24 @@ public class GitCommissioningUtils {
         return failed;
     }
 
+    /**
+     * True when projectDir is a non-empty folder with no project.json, which is what a gateway
+     * restart during a clone leaves behind. Ignition doesn't register such a folder, and
+     * projectManager.create refuses it ("exists but is not empty") on every later start.
+     * A folder holding project.json is never leftover, so a developer's mounted checkout that
+     * Ignition failed to load is left alone.
+     */
+    static boolean isLeftoverClone(Path projectDir) {
+        if (!Files.isDirectory(projectDir) || Files.exists(projectDir.resolve("project.json"))) {
+            return false;
+        }
+        try (Stream<Path> entries = Files.list(projectDir)) {
+            return entries.findAny().isPresent();
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     /** Commissions one git.yaml project entry: records, then sync or clone and import. */
     private static void commissionProject(ProjectConfig projectConfig, ProjectManager projectManager) throws Exception {
         GitCommissioningConfig gitConfig = new GitCommissioningConfig();
@@ -224,6 +244,15 @@ public class GitCommissioningUtils {
             return;
         }
 
+        // A gateway restart during an earlier clone leaves a folder Ignition never registered,
+        // and create refuses it on every later start. Clear it so the clone below starts over.
+        Path projectDir = getProjectFolderPath(config.getIgnitionProjectName());
+        if (isLeftoverClone(projectDir)) {
+            logger.warn("Project folder '" + projectDir + "' is not empty but has no project.json, and Ignition has no project '"
+                    + config.getIgnitionProjectName() + "'. An earlier clone was most likely interrupted. Clearing the folder and cloning again.");
+            clearDirectory(projectDir);
+        }
+
         // Create new project — catch "already exists" as a fallback in case
         // getNames() didn't include it (observed in some Ignition versions)
         try {
@@ -238,7 +267,6 @@ public class GitCommissioningUtils {
             throw createEx;
         }
 
-        Path projectDir = getProjectFolderPath(config.getIgnitionProjectName());
         clearDirectory(projectDir);
 
         // CLONE PROJECT
