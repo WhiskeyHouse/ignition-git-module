@@ -34,7 +34,7 @@ PROJECT_NAME = "__IGN_CLI_PROJECT__"
 
 # The framework's version. Bump on any behaviour change; ign and the
 # Git module report it so mismatched copies are visible.
-FRAMEWORK_VERSION = "2.0.0"
+FRAMEWORK_VERSION = "2.0.1"
 
 
 # ---------------------------------------------------------------------------
@@ -182,8 +182,8 @@ def _run_module(module_path, chain, test=None, mode="all"):
 		result["results"].append({
 			"name": "(module import)",
 			"status": "error",
-			"message": "Failed to import %s: %s" % (module_path, str(e)),
-			"traceback": traceback.format_exc(),
+			"message": "Failed to import %s: %s" % (module_path, _describe(e)),
+			"traceback": _format_traceback(e),
 			"duration_ms": 0,
 		})
 		result["duration_ms"] = int((time.time() - t0) * 1000)
@@ -225,8 +225,8 @@ def _run_module(module_path, chain, test=None, mode="all"):
 			result["results"].append({
 				"name": "(setup)",
 				"status": "error",
-				"message": "Setup failed: %s" % str(e),
-				"traceback": traceback.format_exc(),
+				"message": "Setup failed: %s" % _describe(e),
+				"traceback": _format_traceback(e),
 				"duration_ms": 0,
 			})
 			result["duration_ms"] = int((time.time() - t0) * 1000)
@@ -264,8 +264,8 @@ def _run_module(module_path, chain, test=None, mode="all"):
 			result["results"].append({
 				"name": "(teardown)",
 				"status": "error",
-				"message": "Teardown failed: %s" % str(e),
-				"traceback": traceback.format_exc(),
+				"message": "Teardown failed: %s" % _describe(e),
+				"traceback": _format_traceback(e),
 				"duration_ms": 0,
 			})
 			result["errors"] += 1
@@ -273,6 +273,35 @@ def _run_module(module_path, chain, test=None, mode="all"):
 	result["duration_ms"] = int((time.time() - t0) * 1000)
 	_evict(module_path, mod)
 	return result
+
+
+def _type_name(e):
+	try:
+		return type(e).__name__
+	except _ANY_ERROR:
+		return "exception"
+
+
+def _describe(e):
+	"""An exception's message. A user exception whose __str__ raises
+	must never abort the run: fall back to its type name."""
+	try:
+		return str(e)
+	except _ANY_ERROR:
+		pass
+	try:
+		return unicode(e)
+	except _ANY_ERROR:
+		return "<%s: message unavailable>" % _type_name(e)
+
+
+def _format_traceback(e):
+	"""The current traceback, or a one-line stand-in when formatting
+	it fails (traceback formatting calls the exception's __str__)."""
+	try:
+		return traceback.format_exc()
+	except _ANY_ERROR:
+		return "%s (traceback unavailable)" % _type_name(e)
 
 
 def _evict(module_path, mod):
@@ -310,6 +339,7 @@ def _data_dirs():
 		dirs.append(str(override))
 
 	try:
+		import system
 		qv = system.tag.readBlocking(
 			["[System]Gateway/SystemProperties/DataDirectory"])[0]
 		if qv.quality.isGood() and qv.value:
@@ -533,6 +563,11 @@ def _import_module(module_path, chain):
 			return mod
 		failure = ImportError("%s was loaded for another project chain" % module_path)
 	except ImportError as e:
+		if _raised_inside_module_code(sys.exc_info()[2]):
+			# The module WAS located and its body raised ImportError
+			# (e.g. it imports something missing). Executing its
+			# code.py again from disk would repeat its side effects.
+			raise
 		failure = e
 	cached = sys.modules.get(module_path)
 	if cached is not None and getattr(cached, _CHAIN_TAG, None) == bases:
@@ -562,6 +597,17 @@ def _import_module(module_path, chain):
 					setattr(parent, parts[-1], module)
 			return module
 	raise failure
+
+
+def _raised_inside_module_code(tb):
+	"""Whether an ImportError from `__import__` came from inside a
+	located module's code rather than from failing to locate it.
+
+	A module that cannot be located raises from the import machinery,
+	which is Java (Jython / Ignition's project importer): the traceback
+	ends at the `__import__` call's own frame. A located module's body
+	runs as Python, so its frames follow that one."""
+	return tb is not None and tb.tb_next is not None
 
 
 def _run_single_test(name, func):
@@ -634,7 +680,7 @@ def _run_single_test(name, func):
 		return {
 			"name": name,
 			"status": status,
-			"message": str(e),
-			"traceback": traceback.format_exc(),
+			"message": _describe(e),
+			"traceback": _format_traceback(e),
 			"duration_ms": elapsed,
 		}

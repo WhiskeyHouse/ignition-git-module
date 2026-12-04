@@ -66,7 +66,7 @@ public class TestingRoutesTest {
         TestingRoutes.HttpReply r = TestingRoutes.handleInfo(service(), "Child");
         assertEquals(200, r.status());
         assertEquals("2.1.0", r.json().get("module_version").getAsString());
-        assertEquals("2.0.0", r.json().get("framework_version").getAsString());
+        assertEquals("2.0.1", r.json().get("framework_version").getAsString());
         assertEquals(FrameworkBundle.load().hash(), r.json().get("framework_hash").getAsString());
         assertTrue(r.json().get("runs_allowed").getAsBoolean());
         assertTrue(r.json().get("refusal_reason").isJsonNull());

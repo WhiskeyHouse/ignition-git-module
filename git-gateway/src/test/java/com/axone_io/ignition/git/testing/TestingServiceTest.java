@@ -120,7 +120,7 @@ public class TestingServiceTest {
     public void infoReportsBundleAndGate() {
         TestingInfo info = service(refused()).info("P");
         assertEquals("2.1.0", info.getModuleVersion());
-        assertEquals("2.0.0", info.getFrameworkVersion());
+        assertEquals("2.0.1", info.getFrameworkVersion());
         assertEquals(FrameworkBundle.load().hash(), info.getFrameworkHash());
         assertFalse(info.isRunsAllowed());
         assertEquals("production mode is on", info.getRefusalReason());

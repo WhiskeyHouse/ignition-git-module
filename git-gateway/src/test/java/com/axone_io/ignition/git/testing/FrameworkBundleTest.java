@@ -16,7 +16,7 @@ public class FrameworkBundleTest {
     @Test
     public void loadsVersionAndTwelveFiles() {
         FrameworkBundle bundle = FrameworkBundle.load();
-        assertEquals("2.0.0", bundle.version());
+        assertEquals("2.0.1", bundle.version());
         assertEquals(12, bundle.files().size());
         for (String relpath : bundle.files().keySet()) {
             assertTrue(relpath, relpath.startsWith("testing/"));

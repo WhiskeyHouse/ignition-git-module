@@ -63,39 +63,45 @@ def write_dataset_tag(tag_path, columns, types, rows):
 
 		# Try writing the DataSet directly first.
 		results = system.tag.writeBlocking([tag_path], [ds])
-		success = results[0].isGood()
+		if not results[0].isGood():
+			return _failure(ds, "write failed: %s" % (results[0],))
 
-		if success:
-			# Verify the read-back is actually a DataSet (not a toString'd string)
-			readback = system.tag.readBlocking([tag_path])[0].value
-			if readback is not None and hasattr(readback, 'getRowCount'):
-				return {
-					"success": True,
-					"rowCount": ds.getRowCount(),
-					"error": None,
-				}
+		# Verify the read-back is actually a DataSet (not a toString'd
+		# string). A bad-quality read carries no value, so it proves
+		# nothing about the tag's type: fail rather than reconfigure.
+		readback = system.tag.readBlocking([tag_path])[0]
+		if not readback.quality.isGood():
+			return _failure(ds, "read-back failed: %s" % (readback.quality,))
+		if _is_dataset(readback.value):
+			return {"success": True, "rowCount": ds.getRowCount(), "error": None}
 
-			# Tag is String type - Ignition stored the DataSet's toString().
-			# Re-configure the tag as DataSet type and retry. Merge ("m"),
-			# never overwrite ("o"): overwrite replaces the tag's whole
-			# config, dropping its alarms, history and every other
-			# property not named here.
-			base_path, tag_name = _split_tag_path(tag_path)
-			system.tag.configure(base_path, [{
-				"name": tag_name,
-				"dataType": "DataSet",
-				"valueSource": "memory",
-			}], "m")
+		# Tag is String type - Ignition stored the DataSet's toString().
+		# Re-configure the tag as DataSet type and retry. Merge ("m"),
+		# never overwrite ("o"): overwrite replaces the tag's whole
+		# config, dropping its alarms, history and every other
+		# property not named here.
+		base_path, tag_name = _split_tag_path(tag_path)
+		configured = system.tag.configure(base_path, [{
+			"name": tag_name,
+			"dataType": "DataSet",
+			"valueSource": "memory",
+		}], "m")
+		bad = [q for q in (configured or []) if not q.isGood()]
+		if not configured or bad:
+			return _failure(ds, "configure as DataSet failed: %s"
+			                % (bad[0] if bad else "no result",))
 
-			# Retry write with DataSet type
-			results = system.tag.writeBlocking([tag_path], [ds])
-			success = results[0].isGood()
-
-		return {
-			"success": success,
-			"rowCount": ds.getRowCount(),
-			"error": None if success else str(results[0]),
-		}
+		# Retry write with DataSet type
+		results = system.tag.writeBlocking([tag_path], [ds])
+		if not results[0].isGood():
+			return _failure(ds, "write after configure failed: %s" % (results[0],))
+		readback = system.tag.readBlocking([tag_path])[0]
+		if not readback.quality.isGood():
+			return _failure(ds, "read-back after configure failed: %s"
+			                % (readback.quality,))
+		if not _is_dataset(readback.value):
+			return _failure(ds, "tag still holds no DataSet after configure")
+		return {"success": True, "rowCount": ds.getRowCount(), "error": None}
 	except Exception:
 		import traceback
 		return {
@@ -103,6 +109,14 @@ def write_dataset_tag(tag_path, columns, types, rows):
 			"rowCount": 0,
 			"error": traceback.format_exc(),
 		}
+
+
+def _is_dataset(value):
+	return value is not None and hasattr(value, "getRowCount")
+
+
+def _failure(ds, error):
+	return {"success": False, "rowCount": ds.getRowCount(), "error": error}
 
 
 def _split_tag_path(tag_path):

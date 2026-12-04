@@ -103,7 +103,7 @@ public class BootstrapTest {
         assertEquals("plain.math.__tests__", mods.get(0).getAsString());
         assertEquals("plain.slow.__tests__", mods.get(1).getAsString());
         assertEquals(2, result.get("count").getAsInt());
-        assertEquals("2.0.0", result.get("framework_version").getAsString());
+        assertEquals("2.0.1", result.get("framework_version").getAsString());
     }
 
     @Test
