@@ -39,7 +39,10 @@ public class ProjectScriptTestExecutor implements TestExecutor {
         locals.__setitem__("ign_framework_hash", Py.java2py(bundle.hash()));
         locals.__setitem__("ign_request", Py.java2py(request));
         locals.__setitem__("ign_listener", listener == null ? Py.None : Py.java2py(listener));
-        scripts.runCode(bootstrapSource, scripts.getGlobals(), locals, "<git-testing-bootstrap>");
+        // ScriptManager.runCode(code, a, b) calls Py.runCode(code, a, b), whose order is (locals, globals).
+        // Passing the fresh map first keeps the bootstrap's names (ign_response) out of the
+        // project's shared script globals.
+        scripts.runCode(bootstrapSource, locals, scripts.getGlobals(), "<git-testing-bootstrap>");
         PyObject response = locals.__finditem__("ign_response");
         if (response == null || response == Py.None) {
             throw new IllegalStateException("the test bootstrap returned no response");

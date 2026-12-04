@@ -7,10 +7,11 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
+import com.inductiveautomation.ignition.gateway.dataroutes.AccessControlStrategy;
 import com.inductiveautomation.ignition.gateway.dataroutes.HttpMethod;
+import com.inductiveautomation.ignition.gateway.dataroutes.PermissionType;
 import com.inductiveautomation.ignition.gateway.dataroutes.RequestContext;
 import com.inductiveautomation.ignition.gateway.dataroutes.RouteGroup;
-import com.inductiveautomation.ignition.gateway.dataroutes.SecurityZoneAccessControlStrategy;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -26,11 +27,14 @@ import java.util.stream.Collectors;
  * Test discovery and runs for ign (the CLI). Mounted under /data/git.
  *
  * <ul>
- *   <li>{@code GET /testing/info?project=<name>} (ZONE_READ)</li>
- *   <li>{@code POST /testing/run} (ZONE_WRITE): the WebDev testing/run body plus {@code project};
+ *   <li>{@code GET /testing/info?project=<name>} (gateway read permission)</li>
+ *   <li>{@code POST /testing/run} (gateway write permission): the WebDev testing/run body plus {@code project};
  *       JSON only. 200 all passed, 207 failures, 400 bad request, 403 refused by the safety gate,
  *       409 run in progress, 415 not application/json, 500 runner error.</li>
  * </ul>
+ *
+ * <p>Access uses every strategy the gateway registers for the permission type, which includes
+ * API tokens. {@code SecurityZoneAccessControlStrategy} alone refuses token requests with 401.
  */
 public final class TestingRoutes {
     private static final Logger logger = LoggerFactory.getLogger(TestingRoutes.class);
@@ -46,7 +50,7 @@ public final class TestingRoutes {
         routes.newRoute("/testing/info")
                 .type(RouteGroup.TYPE_JSON)
                 .handler((req, res) -> write(res, handleInfo(service.get(), req.getRequest().getParameter("project"))))
-                .accessControl(SecurityZoneAccessControlStrategy.ZONE_READ)
+                .accessControl(AccessControlStrategy.or(PermissionType.getStrategies(PermissionType.READ)))
                 .mount();
 
         routes.newRoute("/testing/run")
@@ -54,7 +58,7 @@ public final class TestingRoutes {
                 .method(HttpMethod.POST)
                 .handler((req, res) -> write(res, handleRun(service.get(), req.getRequest().getContentType(),
                         readBody(req), RUN_WAIT)))
-                .accessControl(SecurityZoneAccessControlStrategy.ZONE_WRITE)
+                .accessControl(AccessControlStrategy.or(PermissionType.getStrategies(PermissionType.WRITE)))
                 .mount();
     }
 
