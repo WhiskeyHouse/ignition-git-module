@@ -29,7 +29,7 @@ import java.util.stream.Collectors;
  *   <li>{@code GET /testing/info?project=<name>} (ZONE_READ)</li>
  *   <li>{@code POST /testing/run} (ZONE_WRITE): the WebDev testing/run body plus {@code project};
  *       JSON only. 200 all passed, 207 failures, 400 bad request, 403 refused by the safety gate,
- *       409 run in progress, 500 runner error.</li>
+ *       409 run in progress, 415 not application/json, 500 runner error.</li>
  * </ul>
  */
 public final class TestingRoutes {
@@ -52,7 +52,8 @@ public final class TestingRoutes {
         routes.newRoute("/testing/run")
                 .type(RouteGroup.TYPE_JSON)
                 .method(HttpMethod.POST)
-                .handler((req, res) -> write(res, handleRun(service.get(), readBody(req), RUN_WAIT)))
+                .handler((req, res) -> write(res, handleRun(service.get(), req.getRequest().getContentType(),
+                        readBody(req), RUN_WAIT)))
                 .accessControl(SecurityZoneAccessControlStrategy.ZONE_WRITE)
                 .mount();
     }
@@ -83,7 +84,12 @@ public final class TestingRoutes {
         return new HttpReply(200, o);
     }
 
-    public static HttpReply handleRun(TestingService service, String body, Duration max) {
+    public static HttpReply handleRun(TestingService service, String contentType, String body, Duration max) {
+        // JSON only: a cross-site form or no-cors POST cannot send this type without a CORS
+        // preflight, so a browser session cannot be used to start a run from another site.
+        if (contentType == null || !contentType.trim().toLowerCase(java.util.Locale.ROOT).startsWith("application/json")) {
+            return error(415, "Content-Type must be application/json");
+        }
         JsonObject req;
         String project;
         boolean discover;

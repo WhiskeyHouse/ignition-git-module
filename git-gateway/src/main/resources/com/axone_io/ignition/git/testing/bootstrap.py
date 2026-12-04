@@ -95,6 +95,41 @@ def _ign_main(framework, framework_version, framework_hash, request, listener):
 		exec unicode(framework.get("testing/%s/code.py" % name)) in module.__dict__
 		return module
 
+	def project_copy_on_disk(runner, project, include_inherited):
+		# "" when the project chain has a testing/runner without a readable version, the
+		# version string when it has one, None when it has no copy. Never executes it.
+		import re
+		from java.io import File
+		chain = runner._project_chain(project, include_inherited)
+		for base_dir in runner._script_bases(chain):
+			code = File(File(base_dir, "testing/runner"), "code.py")
+			if code.isFile():
+				source = open(code.getAbsolutePath()).read()
+				match = re.search(r'^FRAMEWORK_VERSION\s*=\s*["\']([^"\']+)["\']', source, re.M)
+				return match.group(1) if match else ""
+		return None
+
+	project = text(request.get("project"))
+	include_inherited = bool(request.get("include_inherited"))
+
+	if text(request.get("action")) == "discover":
+		# Discovery imports nothing from the project (it may be a production gateway where
+		# runs are refused): a private vendored runner lists modules from disk, and a
+		# project-owned `testing` copy is found and versioned by reading its file.
+		try:
+			runner = private_module("runner")
+			modules = runner.discover(project, include_inherited)
+			own = project_copy_on_disk(runner, project, include_inherited)
+		except ValueError as e:
+			return response("invalid", error=str(e))
+		except Exception as e:
+			return response("error", error=str(e), traceback=traceback.format_exc())
+		base = {"framework_source": "project" if own is not None else "module",
+				"project_framework_version": own or None}
+		result = {"discovered_modules": modules, "count": len(modules),
+				  "framework_version": runner.FRAMEWORK_VERSION}
+		return response("ok", result=result, **base)
+
 	try:
 		project_runner, parked = native_runner()
 		if project_runner is not None:
@@ -113,19 +148,6 @@ def _ign_main(framework, framework_version, framework_hash, request, listener):
 		return response("error", error=str(e), traceback=traceback.format_exc())
 
 	base = {"framework_source": source, "project_framework_version": project_version}
-	project = text(request.get("project"))
-	include_inherited = bool(request.get("include_inherited"))
-
-	if text(request.get("action")) == "discover":
-		try:
-			modules = runner.discover(project, include_inherited)
-		except ValueError as e:
-			return response("invalid", error=str(e), **base)
-		except Exception as e:
-			return response("error", error=str(e), traceback=traceback.format_exc(), **base)
-		result = {"discovered_modules": modules, "count": len(modules),
-				  "framework_version": getattr(runner, "FRAMEWORK_VERSION", None)}
-		return response("ok", result=result, **base)
 
 	done = []
 

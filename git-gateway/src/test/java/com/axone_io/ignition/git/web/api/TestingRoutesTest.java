@@ -58,7 +58,7 @@ public class TestingRoutesTest {
     }
 
     private TestingRoutes.HttpReply run(String body) {
-        return TestingRoutes.handleRun(service(), body, Duration.ofSeconds(5));
+        return TestingRoutes.handleRun(service(), "application/json; charset=utf-8", body, Duration.ofSeconds(5));
     }
 
     @Test
@@ -140,7 +140,7 @@ public class TestingRoutesTest {
         block = new CountDownLatch(1);
         TestingService s = service();
         s.start("Child", false, null, null, null, "all", null);
-        TestingRoutes.HttpReply r = TestingRoutes.handleRun(s, "{\"project\":\"Child\"}", Duration.ofSeconds(5));
+        TestingRoutes.HttpReply r = TestingRoutes.handleRun(s, "application/json", "{\"project\":\"Child\"}", Duration.ofSeconds(5));
         assertEquals(409, r.status());
         assertTrue(r.json().get("error").getAsString().contains("already in progress"));
     }
@@ -162,5 +162,16 @@ public class TestingRoutesTest {
         body.addProperty("mode", "unit");
         body.addProperty("exclude", "pkg.slow");
         assertEquals(200, run(body.toString()).status());
+    }
+
+    @Test
+    public void nonJsonContentTypeIs415() {
+        // A cross-site form or no-cors POST cannot send application/json without a preflight.
+        for (String type : new String[]{"text/plain", "application/x-www-form-urlencoded", null}) {
+            TestingRoutes.HttpReply r = TestingRoutes.handleRun(service(), type, "{\"project\":\"Child\"}",
+                    Duration.ofSeconds(5));
+            assertEquals(String.valueOf(type), 415, r.status());
+        }
+        assertFalse(actions.contains("run"));
     }
 }

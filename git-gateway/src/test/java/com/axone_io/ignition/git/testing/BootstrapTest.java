@@ -95,7 +95,7 @@ public class BootstrapTest {
     @Test
     public void discoverReturnsWebdevShape() {
         JsonObject r = run(request("discover", "Plain"), null);
-        assertEquals("ok", r.get("kind").getAsString());
+        assertEquals(r.toString(), "ok", r.get("kind").getAsString());
         assertEquals("module", r.get("framework_source").getAsString());
         JsonObject result = r.getAsJsonObject("result");
         JsonArray mods = result.getAsJsonArray("discovered_modules");
@@ -109,7 +109,7 @@ public class BootstrapTest {
     @Test
     public void runReportsTotalsAndJunit() {
         JsonObject r = run(request("run", "Plain"), new RecordingListener());
-        assertEquals("ok", r.get("kind").getAsString());
+        assertEquals(r.toString(), "ok", r.get("kind").getAsString());
         JsonObject result = r.getAsJsonObject("result");
         assertEquals(3, result.get("passed").getAsInt());
         assertEquals(1, result.get("failed").getAsInt());
@@ -160,7 +160,7 @@ public class BootstrapTest {
         Map<String, Object> req = request("run", "Plain");
         req.put("exclude", List.of("plain.slow"));
         JsonObject r = run(req, new RecordingListener());
-        assertEquals("ok", r.get("kind").getAsString());
+        assertEquals(r.toString(), "ok", r.get("kind").getAsString());
         assertEquals(1, r.getAsJsonObject("result").getAsJsonArray("modules").size());
     }
 
@@ -186,7 +186,7 @@ public class BootstrapTest {
                 // A hand-kept copy may predate run(); the vendored runner must drive.
                 + "del sys.modules['testing.runner'].run\n");
         JsonObject r = run(request("run", "OwnFramework"), new RecordingListener());
-        assertEquals("ok", r.get("kind").getAsString());
+        assertEquals(r.toString(), "ok", r.get("kind").getAsString());
         assertEquals("project", r.get("framework_source").getAsString());
         assertTrue(r.get("project_framework_version").isJsonNull());
         assertEquals(1, r.getAsJsonObject("result").get("passed").getAsInt());
@@ -194,19 +194,45 @@ public class BootstrapTest {
 
     @Test
     public void reseedsWhenHashChanges() {
-        run(request("discover", "Plain"), null, "hash-one");
-        JsonObject r = run(request("discover", "Plain"), null, "hash-two");
-        assertEquals("ok", r.get("kind").getAsString());
+        run(request("run", "Plain"), new RecordingListener(), "hash-one");
+        JsonObject r = run(request("run", "Plain"), new RecordingListener(), "hash-two");
+        assertEquals(r.toString(), "ok", r.get("kind").getAsString());
         assertEquals("module", r.get("framework_source").getAsString());
         assertEquals("hash-two", py.eval("__import__('sys').modules['testing.runner'].__ign_git_hash__").toString());
     }
 
     @Test
     public void seededCopyIsReusedWhenHashMatches() {
-        run(request("discover", "Plain"), null);
+        run(request("run", "Plain"), new RecordingListener());
         py.exec("import sys\n_first = sys.modules['testing.runner']\n");
-        run(request("discover", "Plain"), null);
+        run(request("run", "Plain"), new RecordingListener());
         assertTrue(py.eval("__import__('sys').modules['testing.runner'] is _first").__nonzero__());
         assertFalse(py.eval("hasattr(__import__('sys').modules['testing.runner'], 'nope')").__nonzero__());
+    }
+
+    @Test
+    public void discoverNeverImportsProjectCode() {
+        // Any import of `testing` during discovery would run project code; this finder records it.
+        py.exec("import sys\n"
+                + "class _Spy(object):\n"
+                + "    hits = []\n"
+                + "    def find_module(self, name, path=None):\n"
+                + "        if name == 'testing' or name.startswith('testing.'):\n"
+                + "            _Spy.hits.append(name)\n"
+                + "        return None\n"
+                + "sys.meta_path.insert(0, _Spy())\n");
+        JsonObject r = run(request("discover", "Plain"), null);
+        assertEquals(r.toString(), "ok", r.get("kind").getAsString());
+        assertEquals("[]", py.eval("str(_Spy.hits)").toString());
+        assertFalse(py.eval("'testing' in __import__('sys').modules").__nonzero__());
+    }
+
+    @Test
+    public void discoverReportsProjectCopyFromDiskWithoutRunningIt() {
+        JsonObject r = run(request("discover", "OwnFramework"), null);
+        assertEquals(r.toString(), "ok", r.get("kind").getAsString());
+        assertEquals("project", r.get("framework_source").getAsString());
+        assertEquals("1.5.0", r.get("project_framework_version").getAsString());
+        assertEquals(1, r.getAsJsonObject("result").get("count").getAsInt());
     }
 }
