@@ -76,6 +76,20 @@ public class TestRunManagerTest {
     }
 
     @Test
+    public void aRejectedSubmitDoesNotLeaveTheProjectBusy() {
+        manager(((project, request, listener) -> OK), Duration.ofMinutes(30));
+        manager.shutdown();
+        for (int i = 0; i < 2; i++) {
+            try {
+                manager.start("P", request());
+                fail("a stopped manager cannot start a run");
+            } catch (java.util.concurrent.RejectedExecutionException expected) {
+                // The second attempt must fail the same way, not as "already in progress".
+            }
+        }
+    }
+
+    @Test
     public void runCompletesWithResult() {
         manager(((project, request, listener) -> OK), Duration.ofMinutes(30));
         String id = manager.start("P", request());

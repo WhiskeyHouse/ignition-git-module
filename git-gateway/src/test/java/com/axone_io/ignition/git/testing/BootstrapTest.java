@@ -205,6 +205,26 @@ public class BootstrapTest {
     }
 
     @Test
+    public void aFailedSeedLeavesNothingToReuse() {
+        // helpers cannot import: the seed fails, and must not leave a runner marked with the hash.
+        Map<String, String> broken = new java.util.TreeMap<>(bundle.files());
+        broken.put("testing/helpers/code.py", "import ign_no_such_module_xyz\n");
+        py.set("ign_framework", broken);
+        py.set("ign_framework_version", bundle.version());
+        py.set("ign_framework_hash", bundle.hash());
+        py.set("ign_request", request("run", "Plain"));
+        py.set("ign_listener", new RecordingListener());
+        py.exec(bootstrapSource());
+        JsonObject r = JsonParser.parseString(py.get("ign_response").toString()).getAsJsonObject();
+        assertEquals(r.toString(), "error", r.get("kind").getAsString());
+        assertFalse("a partial seed must not stay in sys.modules",
+                py.eval("any(n == 'testing' or n.startswith('testing.') for n in __import__('sys').modules)").__nonzero__());
+        // The complete bundle with the same hash then seeds and runs normally.
+        JsonObject ok = run(request("run", "Plain"), new RecordingListener());
+        assertEquals(ok.toString(), "ok", ok.get("kind").getAsString());
+    }
+
+    @Test
     public void reseedsWhenHashChanges() {
         run(request("run", "Plain"), new RecordingListener(), "hash-one");
         JsonObject r = run(request("run", "Plain"), new RecordingListener(), "hash-two");

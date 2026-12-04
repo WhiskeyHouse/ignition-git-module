@@ -55,7 +55,6 @@ def _ign_main(framework, framework_version, framework_hash, request, listener):
 		package = types.ModuleType("testing")
 		package.__path__ = []
 		package.__ign_git_seeded__ = True
-		package.__ign_git_hash__ = framework_hash
 		sys.modules["testing"] = package
 		pending = {}
 		for relpath in framework.keySet():
@@ -70,7 +69,6 @@ def _ign_main(framework, framework_version, framework_hash, request, listener):
 				full = "testing." + name
 				module = types.ModuleType(full)
 				module.__ign_git_seeded__ = True
-				module.__ign_git_hash__ = framework_hash
 				sys.modules[full] = module
 				try:
 					exec pending[name] in module.__dict__
@@ -82,7 +80,13 @@ def _ign_main(framework, framework_version, framework_hash, request, listener):
 				del pending[name]
 				progressed = True
 			if not progressed:
+				# Leave nothing behind: a later request must seed again, not reuse a partial copy.
+				for name in seeded_names():
+					sys.modules.pop(name, None)
 				raise RuntimeError("could not load the testing framework:\n" + failure)
+		# Only a complete bundle carries the hash that marks it reusable.
+		for name in seeded_names():
+			sys.modules[name].__ign_git_hash__ = framework_hash
 		return sys.modules["testing.runner"]
 
 	def text(value):

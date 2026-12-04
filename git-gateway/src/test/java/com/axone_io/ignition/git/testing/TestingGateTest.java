@@ -60,4 +60,11 @@ public class TestingGateTest {
         assertEquals("Running tests is disabled: the project's production-mode setting could not be read."
                 + " See the gateway log.", d.reason());
     }
+
+    @Test
+    public void projectNamesAreLoggedWithoutLineBreaks() {
+        assertEquals("Demo_1-x", TestingGate.forLog("Demo_1-x"));
+        assertEquals("a??b", TestingGate.forLog("a\r\nb"));
+        assertEquals("null", TestingGate.forLog(null));
+    }
 }

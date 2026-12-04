@@ -299,13 +299,32 @@ public class TestsPanelE2ETest {
         gateway.status.put("run-1", status("RUNNING", 0, "[]", null));
         click("Run all");
         await(() -> gateway.statusCalls.get() >= 2);
+        int done = onEdt(() -> panel.completedCalls);
         onEdt(() -> {
             panel.dispose();
             return null;
         });
-        int calls = gateway.statusCalls.get();
-        Thread.sleep(300);
-        assertTrue("polls after dispose: " + (gateway.statusCalls.get() - calls), gateway.statusCalls.get() <= calls + 1);
+        assertFalse(onEdt(() -> panel.isPolling()));
+        // A poll already in flight completes without restarting the timer.
+        await(() -> panel.completedCalls > done || gateway.statusCalls.get() == 0);
+        assertFalse(onEdt(() -> panel.isPolling()));
+    }
+
+    @Test
+    public void aStartThatCompletesAfterDisposeDoesNotPoll() throws Exception {
+        open();
+        gateway.startGate = new CountDownLatch(1);
+        gateway.status.put("run-1", status("RUNNING", 0, "[]", null));
+        click("Run all");
+        int done = onEdt(() -> panel.completedCalls);
+        onEdt(() -> {
+            panel.dispose();
+            return null;
+        });
+        gateway.startGate.countDown();
+        await(() -> panel.completedCalls > done);
+        assertFalse(onEdt(() -> panel.isPolling()));
+        assertEquals(0, gateway.statusCalls.get());
     }
 
     @Test
@@ -326,9 +345,11 @@ public class TestsPanelE2ETest {
             return null;
         });
         await(() -> gateway.discoverReplies.contains(false) && gateway.discoverReplies.size() == 2);
+        // Both earlier discoveries (open, inherited off) have completed on the EDT.
+        await(() -> panel.completedCalls >= 2);
+        int done = onEdt(() -> panel.completedCalls);
         release.countDown();
-        await(() -> gateway.discoverReplies.size() == 3);
-        flushEdt();
+        await(() -> panel.completedCalls > done); // the stale reply has been handled (and ignored)
         assertFalse(onEdt(() -> inherited.isSelected()));
         assertFalse("the stale inherited tree must not replace the current one",
                 onEdt(() -> treeLabels().contains("○ parent")));
@@ -344,12 +365,12 @@ public class TestsPanelE2ETest {
         assertFalse("Cancel cannot act before the run has an id", onEdt(() -> button("Cancel").isEnabled()));
 
         // Reopening the panel refreshes it while the start is still pending.
+        int done = onEdt(() -> panel.completedCalls);
         onEdt(() -> {
             panel.refresh();
             return null;
         });
-        await(() -> gateway.discoverCalls.size() == 2);
-        flushEdt();
+        await(() -> panel.completedCalls > done);
         assertFalse(onEdt(() -> button("Run all").isEnabled()));
 
         gateway.startGate.countDown();
@@ -541,13 +562,6 @@ public class TestsPanelE2ETest {
     }
 
     /** Lets callbacks already queued on the EDT run. */
-    private static void flushEdt() throws Exception {
-        for (int i = 0; i < 5; i++) {
-            SwingUtilities.invokeAndWait(() -> { });
-            Thread.sleep(20);
-        }
-    }
-
     /** Polls {@code condition} on the EDT. */
     private static void await(BooleanSupplier condition) throws Exception {
         long deadline = System.currentTimeMillis() + 5000;

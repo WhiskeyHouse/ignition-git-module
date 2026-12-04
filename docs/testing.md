@@ -126,7 +126,9 @@ While a run is in progress:
 
 One run per project at a time. If another Designer or `ign` is already running this project's
 tests, the panel shows "a test run is already in progress for project '...'". A run that takes
-longer than 30 minutes ends as "Timed out."
+longer than 30 minutes ends as "Timed out.", and no further modules start. A module that is still
+running is not interrupted: the project stays locked until that module returns, and a module that
+never returns keeps it locked until the gateway restarts.
 
 ### Read the Results
 
@@ -188,7 +190,9 @@ Mounted under `/data/git`. Both accept an API token (`X-Ignition-API-Token`) or 
 | 504 | The run outlived the request. The body has `run_id` |
 
 One run per project at a time. Runs in different projects can overlap. A run that exceeds 30
-minutes ends as timed out.
+minutes ends as timed out, and no further modules start. The module running at that moment is not
+interrupted, so the project stays locked (409 on a new run) until it returns, or until the gateway
+restarts if it never does.
 
 ## Safety Gate
 

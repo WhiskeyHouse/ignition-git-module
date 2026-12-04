@@ -285,11 +285,22 @@ public class TestsPanel extends JPanel {
         }, this::runEnded);
     }
 
+    /** Background calls whose completion has been handled on the EDT (tests wait on it). */
+    int completedCalls;
+
+    boolean isPolling() {
+        return poll.isRunning();
+    }
+
     /** Stops polling for good; the Designer calls this when the panel's project closes. */
     public void dispose() {
+        disposed = true;
         poll.stop();
         run.end();
     }
+
+    /** Set once by dispose(): later completions of calls already in flight are ignored. */
+    private boolean disposed;
 
     private void pollStatus() {
         if (run.current() == null) {
@@ -508,10 +519,15 @@ public class TestsPanel extends JPanel {
             @Override
             protected void done() {
                 try {
+                    if (disposed) {
+                        return;
+                    }
                     done.accept(get());
                 } catch (Exception e) {
                     logger.debug("Tests panel call failed", e);
                     failed.accept(e);
+                } finally {
+                    completedCalls++;
                 }
             }
         }.execute();

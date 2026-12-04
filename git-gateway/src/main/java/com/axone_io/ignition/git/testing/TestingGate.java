@@ -57,6 +57,11 @@ public final class TestingGate {
     }
 
     /** The gate for a project on this gateway. */
+    /** A project name safe to log: anything outside a valid project name becomes '?'. */
+    static String forLog(String projectName) {
+        return projectName == null ? "null" : projectName.replaceAll("[^A-Za-z0-9_-]", "?");
+    }
+
     public static GateDecision forProject(String projectName) {
         boolean productionMode = false;
         if (projectName != null) {
@@ -68,7 +73,7 @@ public final class TestingGate {
                 productionMode = record != null && record.getProductionMode();
             } catch (Exception e) {
                 // Fail closed: an unreadable record must not look like "not production".
-                logger.warn("Could not read the git config for project '{}'", projectName, e);
+                logger.warn("Could not read the git config for project '{}'", forLog(projectName), e);
                 return unreadableRecord();
             }
         }

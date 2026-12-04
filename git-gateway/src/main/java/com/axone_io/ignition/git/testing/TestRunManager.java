@@ -193,7 +193,17 @@ public class TestRunManager {
         Map<String, Object> req = new HashMap<>(request);
         req.put("action", "run");
         req.put("project", projectName);
-        pool.submit(() -> execute(run, req));
+        try {
+            pool.submit(() -> execute(run, req));
+        } catch (RuntimeException e) {
+            // No worker owns the run, so nothing else would release the project.
+            synchronized (this) {
+                activeByProject.remove(projectName, run);
+                runs.remove(run.id);
+            }
+            run.threadDone.countDown();
+            throw e;
+        }
         return run.id;
     }
 
