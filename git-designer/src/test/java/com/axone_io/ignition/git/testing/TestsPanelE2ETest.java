@@ -73,14 +73,24 @@ public class TestsPanelE2ETest {
         open();
         gateway.status.put("run-1", status("RUNNING", 1, "[" + moduleJson(A, true) + "]", null));
         click("Run all");
-        awaitText("summary", s -> s.startsWith("Running: 1 modules done."));
+        // Module A is done; the runner works through modules in sorted order, so B is running.
+        awaitText("summary", s -> s.startsWith("Running " + B + " ("));
         assertTrue(onEdt(() -> button("Cancel").isEnabled()));
         assertFalse(onEdt(() -> button("Run all").isEnabled()));
         assertTrue(onEdt(() -> treeLabels().contains("✔ mes")));
+        assertTrue(onEdt(() -> treeLabels().contains("▶ util")));
+        assertTrue("tree rows must widen to fit their new mark", onEdt(this::everyTreeRowFits));
+        assertTrue(onEdt(() -> textOf("summary").matches("Running " + java.util.regex.Pattern.quote(B)
+                + " \\(0:0\\d\\)\\. 2 passed, 0 failed, 0 skipped, 0 errors")));
+        assertTrue(onEdt(() -> progress().isVisible()));
+        assertEquals("1 of 2 modules", onEdt(() -> progress().getString()));
+        assertEquals(1, (int) onEdt(() -> progress().getValue()));
+        assertEquals(2, (int) onEdt(() -> progress().getMaximum()));
         screenshot("02-running");
 
         gateway.status.put("run-1", finished("COMPLETED", false));
         awaitText("summary", s -> s.equals("2 passed, 1 failed, 0 skipped, 0 errors in 9 ms"));
+        assertFalse("the progress bar is for runs in progress", onEdt(() -> progress().isVisible()));
         assertEquals(3, (int) onEdt(() -> table().getRowCount()));
         assertTrue(onEdt(() -> treeLabels().contains("✖ util")));
         assertTrue(onEdt(() -> button("Run all").isEnabled()));
@@ -92,6 +102,29 @@ public class TestsPanelE2ETest {
         });
         assertEquals("Traceback: 1 != 2", onEdt(() -> textOf("traceback")));
         screenshot("03-finished-with-failure");
+    }
+
+    @Test
+    public void queuedModulesAreMarkedUntilTheyRun() throws Exception {
+        open();
+        gateway.status.put("run-1", status("RUNNING", 0, "[]", null));
+        click("Run all");
+        awaitText("summary", s -> s.startsWith("Running " + A + " ("));
+        assertTrue(onEdt(() -> treeLabels().contains("▶ mes")));
+        assertTrue(onEdt(() -> treeLabels().contains("◌ util")));
+        assertEquals("0 of 2 modules", onEdt(() -> progress().getString()));
+    }
+
+    @Test
+    public void aCancelledRunClearsTheMarksOfModulesThatNeverRan() throws Exception {
+        open();
+        gateway.status.put("run-1", status("RUNNING", 1, "[" + moduleJson(A, true) + "]", null));
+        click("Run all");
+        awaitText("summary", s -> s.startsWith("Running " + B));
+        gateway.status.put("run-1", status("CANCELLED", 1, "[" + moduleJson(A, true) + "]", null));
+        awaitText("summary", s -> s.startsWith("Cancelled."));
+        assertEquals(List.of("core", "✔ mes", "○ util"), onEdt(this::treeLabels));
+        assertFalse(onEdt(() -> progress().isVisible()));
     }
 
     @Test
@@ -132,7 +165,7 @@ public class TestsPanelE2ETest {
         open();
         gateway.status.put("run-1", status("RUNNING", 0, "[]", null));
         click("Run all");
-        awaitText("summary", s -> s.startsWith("Running:"));
+        awaitText("summary", s -> s.startsWith("Running "));
         click("Cancel");
         awaitText("message", s -> s.startsWith("Cancelling after the current module"));
         assertEquals(List.of("run-1"), gateway.cancelled);
@@ -302,7 +335,7 @@ public class TestsPanelE2ETest {
         assertFalse(onEdt(() -> button("Run all").isEnabled()));
 
         gateway.startGate.countDown();
-        awaitText("summary", s -> s.startsWith("Running:"));
+        awaitText("summary", s -> s.startsWith("Running "));
         assertTrue(onEdt(() -> button("Cancel").isEnabled()));
         assertFalse(onEdt(() -> button("Run all").isEnabled()));
     }
@@ -326,7 +359,7 @@ public class TestsPanelE2ETest {
         open();
         gateway.status.put("run-1", status("RUNNING", 0, "[]", null));
         click("Run all");
-        awaitText("summary", s -> s.startsWith("Running:"));
+        awaitText("summary", s -> s.startsWith("Running "));
 
         gateway.statusFailure = new Exception("RPC failed", new java.io.IOException("connection reset"));
         awaitText("message", s -> s.equals("Lost contact with the gateway (connection reset). Retrying..."));
@@ -344,7 +377,7 @@ public class TestsPanelE2ETest {
         open();
         gateway.status.put("run-1", status("RUNNING", 0, "[]", null));
         click("Run all");
-        awaitText("summary", s -> s.startsWith("Running:"));
+        awaitText("summary", s -> s.startsWith("Running "));
 
         gateway.statusFailure = new Exception("RPC failed", new IllegalArgumentException("unknown run id: run-1"));
         awaitText("message", s -> s.equals("unknown run id: run-1"));
@@ -415,6 +448,20 @@ public class TestsPanelE2ETest {
         return labels;
     }
 
+    /** Each row's laid-out width is at least what its renderer needs now. */
+    private boolean everyTreeRowFits() {
+        JTree tree = tree();
+        for (int i = 0; i < tree.getRowCount(); i++) {
+            Object node = tree.getPathForRow(i).getLastPathComponent();
+            Component c = tree.getCellRenderer().getTreeCellRendererComponent(tree, node, false, true,
+                    ((DefaultMutableTreeNode) node).isLeaf(), i, false);
+            if (tree.getRowBounds(i).width < c.getPreferredSize().width) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static String rendered(JTree tree, int row) {
         Object node = tree.getPathForRow(row).getLastPathComponent();
         Component c = tree.getCellRenderer().getTreeCellRendererComponent(tree, node, false, true,
@@ -424,6 +471,10 @@ public class TestsPanelE2ETest {
 
     private JButton button(String text) {
         return (JButton) find(panel, c -> c instanceof JButton && text.equals(((JButton) c).getText()));
+    }
+
+    private JProgressBar progress() {
+        return (JProgressBar) named("progress");
     }
 
     private JTree tree() {

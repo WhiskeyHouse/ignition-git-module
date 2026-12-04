@@ -80,8 +80,12 @@ public final class TestResultsModel {
     }
 
     public String summary() {
-        return passed + " passed, " + failed + " failed, " + skipped + " skipped, " + errors + " errors in "
-                + durationMs + " ms";
+        return counts() + " in " + durationMs + " ms";
+    }
+
+    /** The totals without the duration, for a run still in progress. */
+    public String counts() {
+        return passed + " passed, " + failed + " failed, " + skipped + " skipped, " + errors + " errors";
     }
 
     private static List<Row> rowsOf(JsonArray modules) {

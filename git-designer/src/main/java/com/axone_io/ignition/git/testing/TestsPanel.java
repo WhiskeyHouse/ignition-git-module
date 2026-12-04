@@ -22,7 +22,9 @@ import java.io.File;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
@@ -47,6 +49,7 @@ public class TestsPanel extends JPanel {
     private final JTextArea traceback = new JTextArea();
     private final JLabel message = new JLabel(" ");
     private final JLabel summary = new JLabel(" ");
+    private final JProgressBar progress = new JProgressBar();
     private final JCheckBox includeInherited = new JCheckBox("Include inherited tests");
     private final JButton runSelected = new JButton("Run selected");
     private final JButton runAll = new JButton("Run all");
@@ -69,6 +72,10 @@ public class TestsPanel extends JPanel {
     /** Only the newest refresh may update the panel. */
     private int refreshGeneration;
     private boolean lostContact;
+    /** The modules of the last discovery, and of the run in progress in execution order. */
+    private List<String> discovered = List.of();
+    private List<String> planned = List.of();
+    private long runStartedAt;
     private TestRunStatus last;
 
     public TestsPanel(TestsPanelHost host, Supplier<GitScriptInterface> rpc, String projectName) {
@@ -84,6 +91,7 @@ public class TestsPanel extends JPanel {
         message.setName("message");
         summary.setName("summary");
         traceback.setName("traceback");
+        progress.setName("progress");
         emptyState.setName("empty");
         layoutPanel();
         wireActions();
@@ -130,7 +138,13 @@ public class TestsPanel extends JPanel {
         JPanel right = new JPanel(new BorderLayout());
         right.add(results, BorderLayout.CENTER);
         summary.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));
-        right.add(summary, BorderLayout.SOUTH);
+        progress.setStringPainted(true);
+        progress.setVisible(false);
+        progress.setPreferredSize(new Dimension(180, progress.getPreferredSize().height));
+        JPanel status = new JPanel(new BorderLayout());
+        status.add(progress, BorderLayout.WEST);
+        status.add(summary, BorderLayout.CENTER);
+        right.add(status, BorderLayout.SOUTH);
 
         JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, treeHolder, right);
         split.setResizeWeight(0.3);
@@ -191,7 +205,8 @@ public class TestsPanel extends JPanel {
             TestDiscovery discovery = (TestDiscovery) r[1];
             runsAllowed = info.isRunsAllowed();
             refusalReason = info.getRefusalReason();
-            DefaultMutableTreeNode root = TestTreeBuilder.build(discovery.getModules());
+            discovered = List.copyOf(discovery.getModules());
+            DefaultMutableTreeNode root = TestTreeBuilder.build(discovered);
             tree.setModel(new DefaultTreeModel(root));
             for (int i = 0; i < tree.getRowCount(); i++) {
                 tree.expandRow(i);
@@ -248,11 +263,18 @@ public class TestsPanel extends JPanel {
                 : null;
         boolean inherited = includeInherited.isSelected();
         moduleStatus.clear();
+        planned = RunPlan.modules(discovered, packagePrefix, module, mode);
+        for (String m : planned) {
+            moduleStatus.put(m, "queued");
+        }
+        refreshMarks();
         last = null;
         tableModel.setRows(List.of());
         traceback.setText("");
         summary.setText("Running...");
         starting = true;
+        runStartedAt = System.currentTimeMillis();
+        showProgress(Set.of());
         updateButtons();
         background(() -> rpc.get().startTestRun(projectName, inherited, packagePrefix, module, null, mode), id -> {
             starting = false;
@@ -282,17 +304,29 @@ public class TestsPanel extends JPanel {
                 lostContact = false;
                 showMessage(" ");
             }
+            Set<String> done = new HashSet<>();
             for (JsonElement m : JsonParser.parseString(status.getPartialResultsJson()).getAsJsonArray()) {
                 String json = m.toString();
-                moduleStatus.put(m.getAsJsonObject().get("module").getAsString(), TestResultsModel.moduleStatus(json));
+                String name = m.getAsJsonObject().get("module").getAsString();
+                done.add(name);
+                moduleStatus.put(name, TestResultsModel.moduleStatus(json));
             }
-            tree.repaint();
             if ("RUNNING".equals(status.getState())) {
+                String current = RunPlan.current(planned, done);
+                if (current != null) {
+                    moduleStatus.put(current, "running");
+                }
+                refreshMarks();
+                showProgress(done);
                 TestResultsModel partial = TestResultsModel.parseModules(status.getPartialResultsJson());
                 tableModel.setRows(partial.rows());
-                summary.setText("Running: " + status.getModulesDone() + " modules done. " + partial.summary());
+                summary.setText("Running " + (current == null ? "" : current + " ")
+                        + "(" + RunPlan.elapsed(System.currentTimeMillis() - runStartedAt) + "). " + partial.counts());
                 return;
             }
+            // Modules that never ran (cancelled, failed, timed out) lose their queued mark.
+            moduleStatus.values().removeIf(v -> v.equals("queued") || v.equals("running"));
+            refreshMarks();
             poll.stop();
             run.end();
             updateButtons();
@@ -324,6 +358,23 @@ public class TestsPanel extends JPanel {
         });
     }
 
+    /** Re-renders every tree row so rows resize to fit their new status marks. */
+    private void refreshMarks() {
+        DefaultTreeModel model = (DefaultTreeModel) tree.getModel();
+        java.util.Enumeration<?> nodes = ((DefaultMutableTreeNode) model.getRoot()).depthFirstEnumeration();
+        while (nodes.hasMoreElements()) {
+            model.nodeChanged((DefaultMutableTreeNode) nodes.nextElement());
+        }
+    }
+
+    /** "k of n modules"; indeterminate when the run's modules are unknown. */
+    private void showProgress(Set<String> done) {
+        progress.setIndeterminate(planned.isEmpty());
+        progress.setMaximum(Math.max(planned.size(), 1));
+        progress.setValue(Math.min(done.size(), planned.size()));
+        progress.setString(planned.isEmpty() ? "Running" : done.size() + " of " + planned.size() + " modules");
+    }
+
     private static String stateLabel(String state) {
         switch (state) {
             case "COMPLETED":
@@ -340,6 +391,8 @@ public class TestsPanel extends JPanel {
     }
 
     private void runEnded(Exception e) {
+        moduleStatus.values().removeIf(v -> v.equals("queued") || v.equals("running"));
+        refreshMarks();
         run.end();
         starting = false;
         lostContact = false;
@@ -359,6 +412,7 @@ public class TestsPanel extends JPanel {
     private void updateButtons() {
         boolean busy = starting || run.current() != null;
         boolean canRun = !busy && runsAllowed;
+        progress.setVisible(busy);
         runSelected.setEnabled(canRun);
         runAll.setEnabled(canRun);
         runUnit.setEnabled(canRun);
@@ -479,6 +533,8 @@ public class TestsPanel extends JPanel {
             if (module != null) {
                 String status = moduleStatus.get(module);
                 String mark = status == null ? "○ " : switch (status) {
+                    case "queued" -> "◌ ";
+                    case "running" -> "▶ ";
                     case "passed" -> "✔ ";
                     case "failed" -> "✖ ";
                     case "error" -> "⚠ ";
@@ -487,6 +543,7 @@ public class TestsPanel extends JPanel {
                 setText(mark + value);
                 if (!sel && status != null) {
                     setForeground(switch (status) {
+                        case "running" -> new Color(21, 101, 192);
                         case "passed" -> new Color(46, 125, 50);
                         case "failed", "error" -> new Color(198, 40, 40);
                         default -> Color.GRAY;

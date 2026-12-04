@@ -89,6 +89,8 @@ its last run:
 | Mark | Meaning |
 |---|---|
 | ○ | Not run yet |
+| ◌ | Queued in the run in progress |
+| ▶ (blue) | Running now |
 | ✔ (green) | Every test passed |
 | ✖ (red) | A test failed |
 | ⚠ (red) | A test raised an error |
@@ -113,10 +115,11 @@ You have unsaved changes." and runs the saved version. Save first.
 While a run is in progress:
 
 - The run buttons are disabled and **Cancel** is enabled.
-- The panel checks the gateway every second. Marks and rows appear as each module finishes, and
-  the bottom line shows "Running: N modules done" with the totals so far.
+- The panel checks the gateway every second. The progress bar shows "N of M modules", the
+  module running now is marked ▶, the ones still waiting ◌, and rows appear as each module
+  finishes. The bottom line shows the running module, the elapsed time and the totals so far.
 - **Cancel** stops the run after the current module finishes. The bottom line then starts with
-  "Cancelled." and shows the results so far.
+  "Cancelled." and shows the results so far. Modules that never ran go back to ○.
 
 One run per project at a time. If another Designer or `ign` is already running this project's
 tests, the panel shows "a test run is already in progress for project '...'". A run that takes
