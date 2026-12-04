@@ -49,6 +49,13 @@ public final class TestingGate {
         return GateDecision.allow();
     }
 
+    /** Refusal when the project's record cannot be read. The cause goes to the gateway log, not the client. */
+    static GateDecision unreadableRecord() {
+        return new GateDecision(false,
+                "Running tests is disabled: the project's production-mode setting could not be read."
+                        + " See the gateway log.");
+    }
+
     /** The gate for a project on this gateway. */
     public static GateDecision forProject(String projectName) {
         boolean productionMode = false;
@@ -62,9 +69,7 @@ public final class TestingGate {
             } catch (Exception e) {
                 // Fail closed: an unreadable record must not look like "not production".
                 logger.warn("Could not read the git config for project '{}'", projectName, e);
-                return new GateDecision(false,
-                        "Running tests is disabled: the project's production-mode setting could not be read ("
-                                + e.getMessage() + ").");
+                return unreadableRecord();
             }
         }
         Optional<String> deploymentMode = GatewayHook.context.getConfigurationManager().getActiveMode();

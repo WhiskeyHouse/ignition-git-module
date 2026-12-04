@@ -4,6 +4,7 @@ import org.junit.Test;
 
 import java.util.Optional;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -50,5 +51,13 @@ public class TestingGateTest {
     @Test
     public void allowInProductionOverridesBoth() {
         assertTrue(TestingGate.decide(true, Optional.of("prod"), true).allowed());
+    }
+
+    @Test
+    public void anUnreadableRecordRefusesWithoutInternalDetails() {
+        TestingGate.GateDecision d = TestingGate.unreadableRecord();
+        assertFalse(d.allowed());
+        assertEquals("Running tests is disabled: the project's production-mode setting could not be read."
+                + " See the gateway log.", d.reason());
     }
 }

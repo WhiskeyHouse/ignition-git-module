@@ -82,8 +82,10 @@ public class TestRunManager {
             partial.add(moduleResultJson);
         }
 
+        /** Also true once the timeout has passed, so the runner stops before its next module. */
         @Override
         public boolean isCancelled() {
+            checkTimeout();
             return cancelled;
         }
 
@@ -132,6 +134,8 @@ public class TestRunManager {
         }
 
         synchronized void applyResponse(String responseJson) {
+            // A run that outlived the timeout ends TIMED_OUT even if nobody polled it.
+            checkTimeout();
             JsonObject r = JsonParser.parseString(responseJson).getAsJsonObject();
             frameworkSource = string(r, "framework_source");
             projectFrameworkVersion = string(r, "project_framework_version");

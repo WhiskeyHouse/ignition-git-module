@@ -127,9 +127,11 @@ public class TestRunManagerTest {
     }
 
     @Test
-    public void projectIsFreeAgainAfterARunFinishes() {
+    public void projectIsFreeAgainAfterARunFinishes() throws Exception {
         manager(((project, request, listener) -> OK), Duration.ofMinutes(30));
         await(manager.start("P", request()));
+        // A finished run's state is set before its thread releases the project lock.
+        manager.awaitIdle("P", Duration.ofSeconds(5));
         assertEquals("COMPLETED", await(manager.start("P", request())).getState());
     }
 
@@ -206,6 +208,31 @@ public class TestRunManagerTest {
         assertEquals("TIMED_OUT", await(id).getState());
         manager.awaitIdle("P", Duration.ofSeconds(5));
         assertNotNull(manager.start("P", request()));
+    }
+
+    @Test
+    public void aRunPastItsTimeoutStopsBeforeTheNextModuleWithoutPolling() throws Exception {
+        java.util.concurrent.atomic.AtomicBoolean stopAsked = new java.util.concurrent.atomic.AtomicBoolean();
+        manager((project, request, listener) -> {
+            // The first module takes longer than the timeout; nobody is polling.
+            clock.advance(Duration.ofMinutes(31));
+            stopAsked.set(listener.isCancelled());
+            return OK;
+        }, Duration.ofMinutes(30));
+        manager.start("P", request());
+        manager.awaitIdle("P", Duration.ofSeconds(5));
+        assertTrue("the runner must be told to stop once the timeout has passed", stopAsked.get());
+    }
+
+    @Test
+    public void aRunThatFinishesPastItsTimeoutEndsTimedOut() throws Exception {
+        manager((project, request, listener) -> {
+            clock.advance(Duration.ofMinutes(31));
+            return OK;
+        }, Duration.ofMinutes(30));
+        String id = manager.start("P", request());
+        manager.awaitIdle("P", Duration.ofSeconds(5));
+        assertEquals("TIMED_OUT", manager.status(id).getState());
     }
 
     @Test

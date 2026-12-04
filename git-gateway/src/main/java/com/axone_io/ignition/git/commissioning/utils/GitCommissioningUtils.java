@@ -437,12 +437,12 @@ public class GitCommissioningUtils {
                             Object value = entry.getValue();
                             if (value != null) {
                                 if (field.getType().isAssignableFrom(value.getClass())) {
-                                    logger.info("Successful addition of field: " + fieldName+ ": " + value);
+                                    logger.info("Successful addition of field: " + fieldName);
                                     field.set(config, value);
                                 } else {
                                     // Handle type conversion if necessary, e.g., for Boolean fields
                                     if (field.getType().equals(Boolean.class) && value instanceof String) {
-                                        logger.info("Successful addition of field: " + fieldName+ ": " + value);
+                                        logger.info("Successful addition of field: " + fieldName);
                                         field.set(config, Boolean.parseBoolean((String) value));
                                     } else {
                                         // Log or throw an error for unsupported types
