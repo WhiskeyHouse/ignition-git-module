@@ -191,6 +191,8 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         //   * Passwords and SSH keys are never returned in API responses
         com.axone_io.ignition.git.web.api.GitRoutes.mountRoutes(routes);
         com.axone_io.ignition.git.web.api.DocsRoutes.mountRoutes(routes);
+        // Test runs for ign: token-authenticated (ZONE_READ / ZONE_WRITE), no CSRF.
+        com.axone_io.ignition.git.web.api.TestingRoutes.mountRoutes(routes, () -> testingService);
         logger.info("Mounted Git API routes");
     }
 }
