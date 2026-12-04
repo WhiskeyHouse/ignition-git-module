@@ -68,6 +68,7 @@ public class GitCommissioningUtils {
         m.put("production_branch", "production_branch");
         m.put("production_tagPattern", "production_tagPattern");
         m.put("tags_importOnStartup", "tags_importOnStartup");
+        m.put("testing_allowInProduction", "testing_allowInProduction");
         YAML_KEY_TO_FIELD = Collections.unmodifiableMap(m);
     }
 
@@ -520,6 +521,39 @@ public class GitCommissioningUtils {
             }
         }
         return names;
+    }
+
+    /**
+     * True if the git.yaml entry for {@code projectName} sets testing_allowInProduction: true.
+     * Pure function so the lookup is unit-testable without a gateway.
+     */
+    public static boolean allowsTestingInProduction(ProjectConfigs projectConfigs, String projectName) {
+        if (projectConfigs == null || projectConfigs.getProjects() == null || projectName == null) {
+            return false;
+        }
+        for (ProjectConfig pc : projectConfigs.getProjects()) {
+            if (projectName.equals(pc.getIgnition_projectName())) {
+                return Boolean.TRUE.equals(pc.getTesting_allowInProduction());
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Reads the gateway's git.yaml (if any) and applies {@link #allowsTestingInProduction(ProjectConfigs, String)}.
+     * Never throws: a missing or unreadable git.yaml allows nothing.
+     */
+    public static boolean allowsTestingInProduction(String projectName) {
+        try {
+            Path yamlConfigPath = getDataFolderPath().resolve("git.yaml");
+            if (!yamlConfigPath.toFile().isFile()) {
+                return false;
+            }
+            return allowsTestingInProduction(parseYaml(yamlConfigPath), projectName);
+        } catch (Exception e) {
+            logger.warn("Could not read testing_allowInProduction from git.yaml; treating it as false.", e);
+            return false;
+        }
     }
 
     /**

@@ -58,5 +58,8 @@ public class ProjectConfig {
     @Getter
     @Setter
     private Boolean tags_importOnStartup;
+    @Getter
+    @Setter
+    private Boolean testing_allowInProduction;
 
 }
