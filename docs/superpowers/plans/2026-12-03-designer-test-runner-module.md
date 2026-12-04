@@ -18,7 +18,7 @@
 - `GitScriptInterface`: no overloaded methods. Every new method is added in `GitScriptInterface`, `AbstractScriptModule`, `GatewayScriptModule`, `ClientScriptModule`.
 - DTOs: `Serializable`, public no-arg constructor, primitives / `String` / `java.util` collections only.
 - Designer UI: `BorderLayout`, `BoxLayout`, `FlowLayout`, `GridBagLayout`. No IntelliJ forms.
-- Routes mount in `GatewayHook.mountRouteHandlers`. `GET /data/git/testing/info` uses `ZONE_READ`; `POST /data/git/testing/run` uses `ZONE_WRITE`. No CSRF on these two (token clients).
+- Routes mount in `GatewayHook.mountRouteHandlers`. `GET /data/git/testing/info` uses `ZONE_READ`; `POST /data/git/testing/run` uses `ZONE_WRITE`. No CSRF token on these two (token clients). `run` instead accepts only `Content-Type: application/json` (415 otherwise), so a browser session cannot start a run from another site without a CORS preflight.
 - The vendored framework is never edited by hand. Its files must hash to the `framework_hash` in the vendored `framework.json` (algorithm: sha256 hex of the sorted concatenation of `"<relpath>\n<sha256hex(bytes)>\n"`, relpaths start with `testing/`).
 - Safety gate: running tests is refused when the project's production mode is on, or the gateway's active deployment mode is set and is not `development` (also accept `dev`, case-insensitive), unless the project's git.yaml entry has `testing_allowInProduction: true`. Discovery is always allowed.
 - Result JSON is the runner's tree (`passed/failed/skipped/errors/total/duration_ms/framework_version/modules[]`). No field renamed or removed. The discover response is `{"discovered_modules": [...], "count": n, "framework_version": "..."}`, the same as the WebDev route.
@@ -47,7 +47,7 @@
 - Produces: `FrameworkBundle.load() -> FrameworkBundle` (from classpath); `String version()`; `String hash()` (from framework.json); `Map<String,String> files()` (relpath -> UTF-8 source, sorted by relpath); `static String computeHash(Map<String,byte[]> files)`.
 
 - [ ] **Step 1: Write `scripts/vendor-testing-framework.sh`.** Two modes: `--release <version>` downloads `ign-testing-framework-<version>.zip` and `.json` from `TheThoughtagen/ignition-cli` releases with `gh release download`; `--checkout <ignition-cli dir>` zips `crates/ignition-core/webdev/testing/ignition/script-python/resources/testing` and writes the json from `cargo run -q -p ignition-cli -- --json testing framework-info | jq .data`. Both replace the target directory, unzip into it, copy the json to `framework.json`. Refuse to run with a dirty target dir.
-- [ ] **Step 2: Vendor from the Plan 1 checkout.** Run: `scripts/vendor-testing-framework.sh --checkout /Users/pmannion/whiskeyhouse/wt/ignition-cli-testing-runner`. Expected: 12 files under `framework/testing/`, `framework.json` with `framework_version: "2.0.0"`.
+- [ ] **Step 2: Vendor from the Plan 1 checkout.** Run: `scripts/vendor-testing-framework.sh --checkout <path to an ignition-cli checkout of the Plan 1 branch>`. Expected: 12 files under `framework/testing/`, `framework.json` with `framework_version: "2.0.0"`.
 - [ ] **Step 3: Write the failing tests** in `FrameworkBundleTest`:
   - `loadsVersionAndTwelveFiles`: `version()` equals `"2.0.0"`, `files().size() == 12`, every key starts with `testing/`.
   - `vendoredFilesMatchPublishedHash`: `FrameworkBundle.computeHash(<bytes of each file>)` equals `hash()`.
@@ -55,7 +55,7 @@
 - [ ] **Step 4: Run** `mvn -q -pl git-gateway test -Dtest=FrameworkBundleTest`. Expected: FAIL (class missing).
 - [ ] **Step 5: Implement `FrameworkBundle`.** Read `framework.json` with Gson; its `files` array names the resources to load. Cache the loaded bundle in a static field.
 - [ ] **Step 6: Run the tests.** Expected: PASS.
-- [ ] **Step 7: Add the CI check.** In `ci.yml`, after the Maven build: read `framework_version` from `framework.json`; `gh release download` the matching `.json` from ignition-cli; if found, fail when its `framework_hash` differs; if no such release exists yet, print a `::warning::` and pass.
+- [ ] **Step 7: Add the CI check.** In `ci.yml`, after the Maven build: read `framework_version` from `framework.json`; `gh release download` the matching `.json` from ignition-cli; if found, fail when its `framework_hash` differs; if no such release exists yet, print a `::warning::` and pass. `--checkout` vendoring is for development before the framework is released, so the release-identity guarantee holds only once a release exists: re-vendor with `--release` before shipping a module build, after which the check fails on any mismatch.
 - [ ] **Step 8: Commit** `feat(testing): vendor the ignition-cli testing framework with a hash check`.
 
 ### Task 2: Jython bootstrap
