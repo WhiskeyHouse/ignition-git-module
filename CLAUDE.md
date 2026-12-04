@@ -71,6 +71,9 @@ Scope Legend: **C** = Client (Vision), **D** = Designer, **G** = Gateway
 | `GatewayHook` | git-gateway | Gateway module lifecycle |
 | `ProductionModeManager` | git-gateway | Production mode validation (pull/push/hotfix branch checks) |
 | `HotfixManager` | git-gateway | Hotfix pipeline orchestrator (8-step automated workflow) |
+| `TestingService` | git-gateway | Single entry for test discovery/runs (RPC and `/data/git/testing/*`); validation + safety gate |
+| `TestRunManager` | git-gateway | Async test runs, one per project, with status, cancel and timeout |
+| `TestsPanel` | git-designer | Dockable Designer Tests panel (discover, run, results, export) |
 | `StartupTagImporter` | git-gateway | Background tag re-import on gateway startup (`tags_importOnStartup`) |
 | `GitHubApiManager` | git-gateway | GitHub REST API client for PR creation |
 | `ProductionModePopup` | git-designer | Safety checklist dialog for production operations |
@@ -87,6 +90,9 @@ Scope Legend: **C** = Client (Vision), **D** = Designer, **G** = Gateway
 - `UncommittedChange` - Changed file info (path, type, actor)
 - `ProductionModeConfig` - Production mode settings and validation state
 - `HotfixResult` - Hotfix pipeline step statuses, PR URL, errors
+- `TestingInfo` - Module/framework versions and whether runs are allowed
+- `TestDiscovery` - Discovered test modules and framework source
+- `TestRunStatus` - Run state, partial and final results, JUnit XML, error
 
 ## RPC Considerations
 
@@ -168,6 +174,10 @@ production_tagPattern: "v*"
 ```
 
 Full documentation: [docs/production-mode.md](docs/production-mode.md)
+
+## Tests
+
+The module runs project tests on the gateway (Designer Tests panel and `ign` via `/data/git/testing/*`). The `testing` framework is vendored from ignition-cli; never edit it by hand. See [docs/testing.md](docs/testing.md).
 
 ## File Locations in Docker Container
 
