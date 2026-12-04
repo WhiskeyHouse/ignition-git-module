@@ -74,6 +74,19 @@ Add production mode fields to your project entry in `git.yaml`:
 
 Production mode settings are synced to the internal database on every gateway startup. Changes to `git.yaml` take effect after a gateway restart.
 
+### Running Tests on a Production Gateway
+
+The Designer Tests panel and `POST /data/git/testing/run` refuse to run tests when the project's
+production mode is on, or when the gateway's active deployment mode is set and is not
+`development` (or `dev`). Discovering tests is always allowed. To allow runs anyway, set this in the
+project's git.yaml entry:
+
+```yaml
+  testing_allowInProduction: true
+```
+
+The flag is read from git.yaml each time a run is requested, so no restart is needed.
+
 ### Tag Pattern Syntax
 
 The `production_tagPattern` field supports two formats:

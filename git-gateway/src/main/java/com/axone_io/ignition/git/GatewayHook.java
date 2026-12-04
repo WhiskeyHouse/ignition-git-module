@@ -3,6 +3,11 @@ package com.axone_io.ignition.git;
 import com.axone_io.ignition.git.commissioning.utils.GitCommissioningUtils;
 import com.axone_io.ignition.git.records.GitProjectsConfigRecord;
 import com.axone_io.ignition.git.records.GitReposUsersRecord;
+import com.axone_io.ignition.git.testing.FrameworkBundle;
+import com.axone_io.ignition.git.testing.ProjectScriptTestExecutor;
+import com.axone_io.ignition.git.testing.TestRunManager;
+import com.axone_io.ignition.git.testing.TestingGate;
+import com.axone_io.ignition.git.testing.TestingService;
 import com.inductiveautomation.ignition.common.BundleUtil;
 import com.inductiveautomation.ignition.common.licensing.LicenseState;
 import com.inductiveautomation.ignition.common.rpc.proto.ProtoRpcSerializer;
@@ -17,20 +22,30 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.sql.SQLException;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.Optional;
 
 public class GatewayHook extends AbstractGatewayModuleHook {
     static public String MODULE_NAME = "Git";
     private final Logger logger = LoggerFactory.getLogger(getClass());
 
+    static final String MODULE_ID = "com.axone_io.ignition.git";
+
     private GatewayScriptModule scriptModule;
+    private TestRunManager testRuns;
+    private TestingService testingService;
     public static GatewayContext context;
 
 
     @Override
     public void setup(GatewayContext gatewayContext) {
         context = gatewayContext;
-        scriptModule = new GatewayScriptModule(context);
+        FrameworkBundle framework = FrameworkBundle.load();
+        testRuns = new TestRunManager(new ProjectScriptTestExecutor(framework), Duration.ofMinutes(30),
+                Clock.systemUTC());
+        testingService = new TestingService(testRuns, TestingGate::forProject, framework, GatewayHook::moduleVersion);
+        scriptModule = new GatewayScriptModule(context, testingService);
         BundleUtil.get().addBundle("bundle_git", getClass(), "bundle_git");
         verifySchema(gatewayContext);
 
@@ -132,7 +147,18 @@ public class GatewayHook extends AbstractGatewayModuleHook {
 
     @Override
     public void shutdown() {
+        if (testRuns != null) {
+            testRuns.shutdown();
+        }
         logger.info("shutdown()");
+    }
+
+    private static String moduleVersion() {
+        try {
+            return context.getModuleManager().getModule(MODULE_ID).getInfo().getVersion().toString();
+        } catch (Exception e) {
+            return "unknown";
+        }
     }
 
     @Override
@@ -165,6 +191,8 @@ public class GatewayHook extends AbstractGatewayModuleHook {
         //   * Passwords and SSH keys are never returned in API responses
         com.axone_io.ignition.git.web.api.GitRoutes.mountRoutes(routes);
         com.axone_io.ignition.git.web.api.DocsRoutes.mountRoutes(routes);
+        // Test runs for ign: token-authenticated (ZONE_READ / ZONE_WRITE), no CSRF.
+        com.axone_io.ignition.git.web.api.TestingRoutes.mountRoutes(routes, () -> testingService);
         logger.info("Mounted Git API routes");
     }
 }

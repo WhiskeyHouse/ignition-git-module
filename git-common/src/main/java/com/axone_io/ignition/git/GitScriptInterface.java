@@ -2,6 +2,9 @@ package com.axone_io.ignition.git;
 
 import com.axone_io.ignition.git.dto.HotfixResult;
 import com.axone_io.ignition.git.dto.ProductionModeConfig;
+import com.axone_io.ignition.git.dto.TestDiscovery;
+import com.axone_io.ignition.git.dto.TestRunStatus;
+import com.axone_io.ignition.git.dto.TestingInfo;
 import com.inductiveautomation.ignition.common.rpc.RpcInterface;
 import java.util.List;
 
@@ -72,5 +75,13 @@ public interface GitScriptInterface {
 
     // Diagnostic (#2): probe getTagGroupsAsync() per provider. Temporary.
     String diagnoseTagGroups() throws Exception;
+
+    // Tests (Designer Tests panel). Discovery is always allowed; runs pass the safety gate.
+    TestingInfo getTestingInfo(String projectName) throws Exception;
+    TestDiscovery discoverTests(String projectName, boolean includeInherited) throws Exception;
+    String startTestRun(String projectName, boolean includeInherited, String packagePrefix, String module,
+                        String test, String mode) throws Exception;
+    TestRunStatus getTestRunStatus(String runId) throws Exception;
+    boolean cancelTestRun(String runId) throws Exception;
 
 }

@@ -21,7 +21,12 @@ import com.inductiveautomation.ignition.designer.model.SaveContext;
 import com.inductiveautomation.ignition.designer.navtree.model.AbstractNavTreeNode;
 import com.inductiveautomation.ignition.designer.navtree.NavTreePanel;
 import com.jidesoft.action.DockableBarManager;
+import com.jidesoft.docking.DockContext;
 import com.jidesoft.docking.DockableFrame;
+import com.jidesoft.docking.event.DockableFrameAdapter;
+import com.jidesoft.docking.event.DockableFrameEvent;
+import com.axone_io.ignition.git.testing.DesignerTestsHost;
+import com.axone_io.ignition.git.testing.TestsPanel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -182,9 +187,56 @@ public class DesignerHook extends AbstractDesignerModuleHook {
         toolbar.add(new GitBaseAction(GitBaseAction.GitActionType.IMPORT));
         toolbar.add(new GitBaseAction(GitBaseAction.GitActionType.EXPORT));
         toolbar.add(new GitBaseAction(GitBaseAction.GitActionType.DOCS));
+        toolbar.add(new GitBaseAction(GitBaseAction.GitActionType.TESTS));
         toolbar.add(new GitBaseAction(GitBaseAction.GitActionType.REPO));
 
         toolBarManager.addDockableBar(toolbar);
+    }
+
+    private static DockableFrame testsFrame;
+    private static TestsPanel testsPanel;
+
+    @Override
+    public List<DockableFrame> getFrames() {
+        testsFrame = new DockableFrame(TestsPanel.FRAME_KEY,
+                IconUtils.getIcon("/com/axone_io/ignition/git/icons/ic_tests.svg"));
+        testsFrame.setTitle("Tests");
+        testsFrame.setTabTitle("Tests");
+        testsFrame.getContext().setInitMode(DockContext.STATE_HIDDEN);
+        testsFrame.getContext().setInitSide(DockContext.DOCK_SIDE_SOUTH);
+        testsFrame.getContentPane().setLayout(new java.awt.BorderLayout());
+        // The frame can be shown from the toolbar, View > Panels, or a restored layout: build the panel on any of them.
+        testsFrame.addDockableFrameListener(new DockableFrameAdapter() {
+            @Override
+            public void dockableFrameShown(DockableFrameEvent e) {
+                ensureTestsPanel();
+            }
+        });
+        return List.of(testsFrame);
+    }
+
+    /** Shows the Tests panel, building it on first use (it needs the RPC link and project name). */
+    public static void showTestsPanel() {
+        if (testsFrame == null) {
+            return;
+        }
+        if (!ensureTestsPanel()) {
+            testsPanel.refresh();
+        }
+        context.getDockingManager().showFrame(TestsPanel.FRAME_KEY);
+    }
+
+    /** Builds the Tests panel into its frame once. True when it was built by this call. */
+    private static boolean ensureTestsPanel() {
+        if (testsPanel != null || testsFrame == null || context == null) {
+            return false;
+        }
+        testsPanel = new TestsPanel(new DesignerTestsHost(context), () -> rpc, projectName);
+        testsFrame.getContentPane().add(testsPanel, java.awt.BorderLayout.CENTER);
+        // The frame may already be showing; lay it out again so the panel appears.
+        testsFrame.getContentPane().revalidate();
+        testsFrame.getContentPane().repaint();
+        return true;
     }
 
     private void initDocsContextMenu() {
@@ -405,5 +457,13 @@ public class DesignerHook extends AbstractDesignerModuleHook {
         if (sharedPopupMenuRef != null && docsPopupListener != null) {
             sharedPopupMenuRef.removePopupMenuListener(docsPopupListener);
         }
+
+        // Opening another project replaces this hook but not the statics: the next hook's frame
+        // must get a panel built for its own project.
+        if (testsPanel != null) {
+            testsPanel.dispose();
+        }
+        testsPanel = null;
+        testsFrame = null;
     }
 }

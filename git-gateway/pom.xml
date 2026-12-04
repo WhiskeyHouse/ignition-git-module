@@ -55,6 +55,14 @@
             <version>4.13.2</version>
             <scope>test</scope>
         </dependency>
+        <!-- Off-gateway Jython (with its stdlib) for BootstrapTest. Ignition's jython-ia has no
+             stdlib, so surefire swaps it out below. -->
+        <dependency>
+            <groupId>org.python</groupId>
+            <artifactId>jython-standalone</artifactId>
+            <version>2.7.3</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <properties>
@@ -115,6 +123,20 @@
                             <version>1.18.38</version>
                         </path>
                     </annotationProcessorPaths>
+                </configuration>
+            </plugin>
+
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.2.5</version>
+                <configuration>
+                    <classpathDependencyExcludes>
+                        <classpathDependencyExclude>org.python:jython-ia</classpathDependencyExclude>
+                    </classpathDependencyExcludes>
+                    <environmentVariables>
+                        <IGN_TESTING_DATA_DIR>${project.basedir}/src/test/resources/testing-fixtures/data</IGN_TESTING_DATA_DIR>
+                    </environmentVariables>
                 </configuration>
             </plugin>
         </plugins>

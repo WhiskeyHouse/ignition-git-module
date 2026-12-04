@@ -2,6 +2,9 @@ package com.axone_io.ignition.git;
 
 import com.axone_io.ignition.git.dto.HotfixResult;
 import com.axone_io.ignition.git.dto.ProductionModeConfig;
+import com.axone_io.ignition.git.dto.TestDiscovery;
+import com.axone_io.ignition.git.dto.TestRunStatus;
+import com.axone_io.ignition.git.dto.TestingInfo;
 import com.inductiveautomation.ignition.common.BundleUtil;
 
 import java.util.List;
@@ -227,6 +230,32 @@ public abstract class AbstractScriptModule implements GitScriptInterface {
         return diagnoseTagGroupsImpl();
     }
 
+    @Override
+    public TestingInfo getTestingInfo(String projectName) throws Exception {
+        return getTestingInfoImpl(projectName);
+    }
+
+    @Override
+    public TestDiscovery discoverTests(String projectName, boolean includeInherited) throws Exception {
+        return discoverTestsImpl(projectName, includeInherited);
+    }
+
+    @Override
+    public String startTestRun(String projectName, boolean includeInherited, String packagePrefix, String module,
+                               String test, String mode) throws Exception {
+        return startTestRunImpl(projectName, includeInherited, packagePrefix, module, test, mode);
+    }
+
+    @Override
+    public TestRunStatus getTestRunStatus(String runId) throws Exception {
+        return getTestRunStatusImpl(runId);
+    }
+
+    @Override
+    public boolean cancelTestRun(String runId) throws Exception {
+        return cancelTestRunImpl(runId);
+    }
+
     protected abstract boolean pullImpl(String projectName, String userName, boolean importTags, boolean importTheme,
                                         boolean importImages) throws Exception;
     protected abstract boolean pushImpl(String projectName, String userName) throws Exception;
@@ -265,5 +294,11 @@ public abstract class AbstractScriptModule implements GitScriptInterface {
     protected abstract HotfixResult getHotfixProgressImpl(String projectName) throws Exception;
     protected abstract HotfixResult getLastHotfixStatusImpl(String projectName) throws Exception;
     protected abstract String diagnoseTagGroupsImpl() throws Exception;
+    protected abstract TestingInfo getTestingInfoImpl(String projectName) throws Exception;
+    protected abstract TestDiscovery discoverTestsImpl(String projectName, boolean includeInherited) throws Exception;
+    protected abstract String startTestRunImpl(String projectName, boolean includeInherited, String packagePrefix,
+                                               String module, String test, String mode) throws Exception;
+    protected abstract TestRunStatus getTestRunStatusImpl(String runId) throws Exception;
+    protected abstract boolean cancelTestRunImpl(String runId) throws Exception;
 
 }

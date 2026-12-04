@@ -1,5 +1,10 @@
 package com.axone_io.ignition.git;
 
+import com.axone_io.ignition.git.dto.TestDiscovery;
+import com.axone_io.ignition.git.dto.TestRunStatus;
+import com.axone_io.ignition.git.dto.TestingInfo;
+import com.axone_io.ignition.git.testing.RpcAccess;
+import com.axone_io.ignition.git.testing.TestingService;
 import com.axone_io.ignition.git.commissioning.utils.GitCommissioningUtils;
 import com.axone_io.ignition.git.dto.HotfixResult;
 import com.axone_io.ignition.git.dto.ProductionModeConfig;
@@ -50,9 +55,11 @@ import static com.axone_io.ignition.git.managers.GitThemeManager.exportTheme;
 public class GatewayScriptModule extends AbstractScriptModule implements GitScriptInterface {
     private final LoggerEx logger = LoggerEx.newBuilder().build(getClass());
     private final GatewayContext context;
+    private final TestingService testing;
 
-    GatewayScriptModule(GatewayContext context) {
+    GatewayScriptModule(GatewayContext context, TestingService testing) {
         this.context = context;
+        this.testing = testing;
     }
 
     @Override
@@ -1222,5 +1229,38 @@ public class GatewayScriptModule extends AbstractScriptModule implements GitScri
         result.setHotfixBranch(config.getLastHotfixBranch());
         result.setPrUrl(config.getLastHotfixPRUrl());
         return result;
+    }
+
+    @Override
+    protected TestingInfo getTestingInfoImpl(String projectName) throws Exception {
+        RpcAccess.requireDesignerOf(projectName);
+        return testing.info(projectName);
+    }
+
+    @Override
+    protected TestDiscovery discoverTestsImpl(String projectName, boolean includeInherited) throws Exception {
+        RpcAccess.requireDesignerOf(projectName);
+        return testing.discover(projectName, includeInherited);
+    }
+
+    @Override
+    protected String startTestRunImpl(String projectName, boolean includeInherited, String packagePrefix,
+                                      String module, String test, String mode) throws Exception {
+        RpcAccess.requireDesignerOf(projectName);
+        logger.info("Test run requested from the Designer for project '" + projectName + "'");
+        return testing.start(projectName, includeInherited, packagePrefix, module, test, mode, null);
+    }
+
+    @Override
+    protected TestRunStatus getTestRunStatusImpl(String runId) throws Exception {
+        TestRunStatus status = testing.status(runId);
+        RpcAccess.requireDesignerOf(status.getProjectName());
+        return status;
+    }
+
+    @Override
+    protected boolean cancelTestRunImpl(String runId) throws Exception {
+        RpcAccess.requireDesignerOf(testing.status(runId).getProjectName());
+        return testing.cancel(runId);
     }
 }
