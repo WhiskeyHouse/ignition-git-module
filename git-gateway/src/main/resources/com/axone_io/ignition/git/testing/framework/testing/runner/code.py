@@ -15,6 +15,15 @@ import traceback
 
 from java.io import File
 
+try:
+	from java.lang import Throwable as _JavaThrowable
+	# Under Jython a Java exception (java.lang.IllegalArgumentException,
+	# ...) is NOT an Exception: `except Exception` lets it escape, ending
+	# the whole run without a result and skipping teardown. Catch both.
+	_ANY_ERROR = (Exception, _JavaThrowable)
+except ImportError:
+	_ANY_ERROR = (Exception,)
+
 
 # ---------------------------------------------------------------------------
 # Configuration - PROJECT_NAME is only the FALLBACK for the runtime
@@ -85,11 +94,11 @@ def run(project, include_inherited=False, package=None, module=None,
 		modules = [module]
 	else:
 		if package:
-			modules = [m for m in modules if m.startswith(package)]
+			modules = [m for m in modules if _under(m, package)]
 	if mode == "unit":
 		modules = [m for m in modules if not _is_e2e_module(m)]
 	for prefix in (exclude or []):
-		modules = [m for m in modules if not m.startswith(prefix)]
+		modules = [m for m in modules if not _under(m, prefix)]
 	if (module or package) and not modules:
 		# An explicit selection that ends up empty is a mistake, never
 		# a green run of zero tests.
@@ -122,9 +131,20 @@ def run(project, include_inherited=False, package=None, module=None,
 	}
 
 
+def _under(module_path, prefix):
+	"""Whether a dotted module is `prefix` or inside it, matching whole
+	components: "core.math" covers core.math.x, never core.maths.x."""
+	return module_path == prefix or module_path.startswith(prefix + ".")
+
+
 def _is_e2e_module(module_path):
-	without_tests = module_path.rsplit(".", 1)[0]
-	return without_tests.endswith("_e2e") or ".e2e." in module_path + "."
+	"""An e2e module has, above its __tests__ component, a component
+	named `e2e` or ending in `_e2e` (e2e.__tests__, core.e2e.x.__tests__,
+	child.flow_e2e.__tests__)."""
+	parts = module_path.split(".")
+	if parts and parts[-1] in ("__tests__", "__TESTS__"):
+		parts = parts[:-1]
+	return any(p == "e2e" or p.endswith("_e2e") for p in parts)
 
 
 def _run_module(module_path, chain, test=None, mode="all"):
@@ -157,7 +177,7 @@ def _run_module(module_path, chain, test=None, mode="all"):
 	# Import the module
 	try:
 		mod = _import_module(module_path, chain)
-	except Exception as e:
+	except _ANY_ERROR as e:
 		result["errors"] = 1
 		result["results"].append({
 			"name": "(module import)",
@@ -207,7 +227,7 @@ def _run_module(module_path, chain, test=None, mode="all"):
 	if setup_fn is not None:
 		try:
 			setup_fn()
-		except Exception as e:
+		except _ANY_ERROR as e:
 			result["errors"] = 1
 			result["results"].append({
 				"name": "(setup)",
@@ -247,7 +267,7 @@ def _run_module(module_path, chain, test=None, mode="all"):
 	if teardown_fn is not None:
 		try:
 			teardown_fn()
-		except Exception as e:
+		except _ANY_ERROR as e:
 			result["results"].append({
 				"name": "(teardown)",
 				"status": "error",
@@ -298,7 +318,7 @@ def _data_dirs():
 			["[System]Gateway/SystemProperties/DataDirectory"])[0]
 		if qv.quality.isGood() and qv.value:
 			dirs.append(str(qv.value))
-	except Exception:
+	except _ANY_ERROR:
 		pass
 
 	cwd_data = File(".", "data")
@@ -511,7 +531,7 @@ def _import_module(module_path, chain):
 				module = types.ModuleType(module_path)
 				try:
 					exec(source, module.__dict__)
-				except Exception:
+				except _ANY_ERROR:
 					# Never cache a partial module (review round): a
 					# half-executed module in sys.modules would satisfy
 					# later runs WITHOUT executing its source.
@@ -576,7 +596,7 @@ def _run_single_test(name, func):
 			"duration_ms": elapsed,
 		}
 
-	except Exception as e:
+	except _ANY_ERROR as e:
 		elapsed = int((time.time() - t0) * 1000)
 
 		if expected_error is not None and isinstance(e, expected_error):

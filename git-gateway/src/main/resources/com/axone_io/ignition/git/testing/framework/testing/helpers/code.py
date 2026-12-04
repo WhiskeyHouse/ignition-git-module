@@ -76,14 +76,16 @@ def write_dataset_tag(tag_path, columns, types, rows):
 				}
 
 			# Tag is String type - Ignition stored the DataSet's toString().
-			# Re-configure the tag as DataSet type and retry.
-			base_path = tag_path[:tag_path.rfind('/')]
-			tag_name = tag_path[tag_path.rfind('/') + 1:]
+			# Re-configure the tag as DataSet type and retry. Merge ("m"),
+			# never overwrite ("o"): overwrite replaces the tag's whole
+			# config, dropping its alarms, history and every other
+			# property not named here.
+			base_path, tag_name = _split_tag_path(tag_path)
 			system.tag.configure(base_path, [{
 				"name": tag_name,
 				"dataType": "DataSet",
 				"valueSource": "memory",
-			}], "o")
+			}], "m")
 
 			# Retry write with DataSet type
 			results = system.tag.writeBlocking([tag_path], [ds])
@@ -101,6 +103,19 @@ def write_dataset_tag(tag_path, columns, types, rows):
 			"rowCount": 0,
 			"error": traceback.format_exc(),
 		}
+
+
+def _split_tag_path(tag_path):
+	"""Split a tag path into (parent, name).
+
+	"[default]Folder/Tag" -> ("[default]Folder", "Tag");
+	"[default]Tag" (provider root) -> ("[default]", "Tag").
+	"""
+	slash = tag_path.rfind("/")
+	if slash >= 0:
+		return tag_path[:slash], tag_path[slash + 1:]
+	bracket = tag_path.find("]")
+	return tag_path[:bracket + 1], tag_path[bracket + 1:]
 
 
 def clear_dataset_tag(tag_path, columns, types):

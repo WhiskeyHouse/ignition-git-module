@@ -17,7 +17,7 @@ final class RunPlan {
     static List<String> modules(List<String> discovered, String packagePrefix, String module, String mode) {
         List<String> planned = new ArrayList<>();
         for (String m : discovered) {
-            if (module != null ? m.equals(module) : packagePrefix == null || m.startsWith(packagePrefix)) {
+            if (module != null ? m.equals(module) : packagePrefix == null || m.equals(packagePrefix) || m.startsWith(packagePrefix + ".")) {
                 if (!"unit".equals(mode) || !isE2e(m)) {
                     planned.add(m);
                 }
@@ -46,10 +46,14 @@ final class RunPlan {
         return h > 0 ? String.format("%d:%02d:%02d", h, m, sec) : String.format("%d:%02d", m, sec);
     }
 
-    /** The runner's rule: the package ends in {@code _e2e}, or has an {@code e2e} segment. */
+    /** The runner's rule: a component before {@code __tests__} is {@code e2e} or ends in {@code _e2e}. */
     private static boolean isE2e(String module) {
-        int dot = module.lastIndexOf('.');
-        String withoutTests = dot < 0 ? module : module.substring(0, dot);
-        return withoutTests.endsWith("_e2e") || (module + ".").contains(".e2e.");
+        String[] parts = module.split("\\.");
+        for (int i = 0; i < parts.length - 1; i++) {
+            if (parts[i].equals("e2e") || parts[i].endsWith("_e2e")) {
+                return true;
+            }
+        }
+        return false;
     }
 }

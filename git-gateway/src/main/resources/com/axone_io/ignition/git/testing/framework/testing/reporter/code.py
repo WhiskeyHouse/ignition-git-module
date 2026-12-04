@@ -156,11 +156,22 @@ def to_junit_xml(results):
 	return "\n".join(xml_parts)
 
 
+try:
+	_UNICODE = unicode  # Jython / Python 2
+except NameError:
+	_UNICODE = None  # Python 3: str is already text
+
+
 def _escape_xml(text):
 	"""Escape special XML characters."""
 	if text is None:
 		return ""
-	text = str(text)
+	if _UNICODE is not None and isinstance(text, _UNICODE):
+		# str() on non-ASCII unicode raises UnicodeEncodeError under
+		# Jython/Python 2; the document declares UTF-8, so encode to it.
+		text = text.encode("utf-8")
+	else:
+		text = str(text)
 	# Review round: XML 1.0 forbids most control characters (only
 	# \t \n \r are legal below 0x20) -- strip the rest or the
 	# document is malformed, not just escaped.

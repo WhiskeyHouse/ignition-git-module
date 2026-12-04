@@ -10,18 +10,20 @@ import static org.junit.Assert.assertNull;
 
 public class RunPlanTest {
     static final List<String> DISCOVERED = List.of(
-            "core.util.__tests__", "core.mes.__tests__", "core.mes_e2e.__tests__", "web.e2e.login.__tests__", "a.__tests__");
+            "core.util.__tests__", "core.mes.__tests__", "core.mes_e2e.__tests__", "web.e2e.login.__tests__", "a.__tests__",
+            "coreutil.__tests__", "e2e.__tests__", "app_e2e.flows.__tests__");
 
     @Test
     public void allRunsEveryModuleInTheRunnersSortedOrder() {
-        assertEquals(List.of("a.__tests__", "core.mes.__tests__", "core.mes_e2e.__tests__", "core.util.__tests__",
-                "web.e2e.login.__tests__"), RunPlan.modules(DISCOVERED, null, null, "all"));
+        assertEquals(List.of("a.__tests__", "app_e2e.flows.__tests__", "core.mes.__tests__", "core.mes_e2e.__tests__",
+                "core.util.__tests__", "coreutil.__tests__", "e2e.__tests__", "web.e2e.login.__tests__"),
+                RunPlan.modules(DISCOVERED, null, null, "all"));
     }
 
     @Test
     public void aPackageRunsTheModulesUnderIt() {
         assertEquals(List.of("core.mes.__tests__", "core.mes_e2e.__tests__", "core.util.__tests__"),
-                RunPlan.modules(DISCOVERED, "core.", null, "all"));
+                RunPlan.modules(DISCOVERED, "core", null, "all"));
     }
 
     @Test
@@ -31,7 +33,8 @@ public class RunPlanTest {
 
     @Test
     public void unitModeLeavesOutE2eModules() {
-        assertEquals(List.of("a.__tests__", "core.mes.__tests__", "core.util.__tests__"),
+        // Any component named e2e or ending in _e2e, including the first one.
+        assertEquals(List.of("a.__tests__", "core.mes.__tests__", "core.util.__tests__", "coreutil.__tests__"),
                 RunPlan.modules(DISCOVERED, null, null, "unit"));
     }
 

@@ -252,7 +252,7 @@ public class TestsPanel extends JPanel {
             }
             sb.append(parts[i]);
         }
-        return sb.append('.').toString();
+        return sb.toString();
     }
 
     private void start(String packagePrefix, String module, String mode) {

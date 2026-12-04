@@ -146,7 +146,7 @@ public class TestsPanelE2ETest {
         });
         click("Run selected");
         await(() -> gateway.starts.size() == 2);
-        assertEquals(List.of("all|null|" + A, "all|core.|null"), gateway.starts);
+        assertEquals(List.of("all|null|" + A, "all|core|null"), gateway.starts);
     }
 
     @Test
