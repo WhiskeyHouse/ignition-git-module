@@ -64,6 +64,11 @@ public class TestsPanel extends JPanel {
     private boolean runsAllowed;
     private String refusalReason;
     private final RunPoll run = new RunPoll();
+    /** True while a start request has been sent and has no run id yet. */
+    private boolean starting;
+    /** Only the newest refresh may update the panel. */
+    private int refreshGeneration;
+    private boolean lostContact;
     private TestRunStatus last;
 
     public TestsPanel(TestsPanelHost host, Supplier<GitScriptInterface> rpc, String projectName) {
@@ -82,7 +87,7 @@ public class TestsPanel extends JPanel {
         emptyState.setName("empty");
         layoutPanel();
         wireActions();
-        setRunning(false);
+        updateButtons();
         refresh();
     }
 
@@ -173,11 +178,15 @@ public class TestsPanel extends JPanel {
     /** Reloads the gate state and the module list. */
     public void refresh() {
         boolean inherited = includeInherited.isSelected();
+        int generation = ++refreshGeneration;
         background(() -> {
             TestingInfo info = rpc.get().getTestingInfo(projectName);
             TestDiscovery discovery = rpc.get().discoverTests(projectName, inherited);
             return new Object[]{info, discovery};
         }, r -> {
+            if (generation != refreshGeneration) {
+                return;
+            }
             TestingInfo info = (TestingInfo) r[0];
             TestDiscovery discovery = (TestDiscovery) r[1];
             runsAllowed = info.isRunsAllowed();
@@ -189,7 +198,7 @@ public class TestsPanel extends JPanel {
             }
             ((CardLayout) treeHolder.getLayout()).show(treeHolder,
                     discovery.getModules().isEmpty() ? "empty" : "tree");
-            setRunning(run.current() != null);
+            updateButtons();
             showMessage(frameworkNotice(info, discovery));
         });
     }
@@ -232,16 +241,23 @@ public class TestsPanel extends JPanel {
     }
 
     private void start(String packagePrefix, String module, String mode) {
+        if (starting || run.current() != null) {
+            return;
+        }
         String warning = host.hasUnsavedChanges() ? "Tests run the saved project. You have unsaved changes."
                 : null;
         boolean inherited = includeInherited.isSelected();
         moduleStatus.clear();
+        last = null;
         tableModel.setRows(List.of());
         traceback.setText("");
         summary.setText("Running...");
-        setRunning(true);
+        starting = true;
+        updateButtons();
         background(() -> rpc.get().startTestRun(projectName, inherited, packagePrefix, module, null, mode), id -> {
+            starting = false;
             run.begin(id);
+            updateButtons();
             showMessage(warning == null ? " " : warning);
             poll.start();
         }, this::runEnded);
@@ -262,6 +278,10 @@ public class TestsPanel extends JPanel {
                 return;
             }
             last = status;
+            if (lostContact) {
+                lostContact = false;
+                showMessage(" ");
+            }
             for (JsonElement m : JsonParser.parseString(status.getPartialResultsJson()).getAsJsonArray()) {
                 String json = m.toString();
                 moduleStatus.put(m.getAsJsonObject().get("module").getAsString(), TestResultsModel.moduleStatus(json));
@@ -275,7 +295,7 @@ public class TestsPanel extends JPanel {
             }
             poll.stop();
             run.end();
-            setRunning(false);
+            updateButtons();
             if (status.getResultJson() != null) {
                 TestResultsModel result = TestResultsModel.parse(status.getResultJson());
                 tableModel.setRows(result.rows());
@@ -291,8 +311,16 @@ public class TestsPanel extends JPanel {
             if (!run.accept(id)) {
                 return;
             }
-            poll.stop();
-            runEnded(e);
+            String reason = rootMessage(e);
+            if (reason.contains("unknown run id")) {
+                // The gateway no longer has the run (restarted, or the run expired).
+                poll.stop();
+                runEnded(e);
+                return;
+            }
+            // The run continues on the gateway: keep its id, keep Cancel, and keep polling.
+            lostContact = true;
+            showMessage("Lost contact with the gateway (" + reason + "). Retrying...");
         });
     }
 
@@ -313,7 +341,9 @@ public class TestsPanel extends JPanel {
 
     private void runEnded(Exception e) {
         run.end();
-        setRunning(false);
+        starting = false;
+        lostContact = false;
+        updateButtons();
         summary.setText(" ");
         showMessage(rootMessage(e));
     }
@@ -325,14 +355,16 @@ public class TestsPanel extends JPanel {
         }
     }
 
-    private void setRunning(boolean running) {
-        boolean canRun = !running && runsAllowed;
+    /** Run is busy from the start request until the run ends; Cancel needs the run's id. */
+    private void updateButtons() {
+        boolean busy = starting || run.current() != null;
+        boolean canRun = !busy && runsAllowed;
         runSelected.setEnabled(canRun);
         runAll.setEnabled(canRun);
         runUnit.setEnabled(canRun);
-        cancel.setEnabled(running);
-        refresh.setEnabled(!running);
-        includeInherited.setEnabled(!running);
+        cancel.setEnabled(run.current() != null);
+        refresh.setEnabled(!busy);
+        includeInherited.setEnabled(!busy);
     }
 
     private void newTestFile() {

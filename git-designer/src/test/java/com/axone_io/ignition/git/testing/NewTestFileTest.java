@@ -21,6 +21,15 @@ public class NewTestFileTest {
     }
 
     @Test
+    public void onlyAWholeTestsSegmentIsRejected() {
+        assertTrue(NewTestFile.validPackage("core.my__tests__"));
+        assertTrue(NewTestFile.validPackage("core.my__tests__.helpers"));
+        assertFalse(NewTestFile.validPackage("core.__tests__.helpers"));
+        assertFalse(NewTestFile.validPackage("__tests__"));
+        assertFalse(NewTestFile.validPackage("core.__TESTS__"));
+    }
+
+    @Test
     public void templateImportsTheFramework() {
         String t = NewTestFile.template("core.mes");
         assertTrue(t, t.contains("from testing.decorators import test"));

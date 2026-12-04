@@ -17,10 +17,17 @@ public final class NewTestFile {
     private NewTestFile() {
     }
 
-    /** A dotted package name that does not already name a tests module. */
+    /** A dotted package name with no {@code __tests__} segment. */
     public static boolean validPackage(String pkg) {
-        return pkg != null && PACKAGE.matcher(pkg).matches() && !pkg.endsWith("__tests__")
-                && !pkg.contains("__tests__.");
+        if (pkg == null || !PACKAGE.matcher(pkg).matches()) {
+            return false;
+        }
+        for (String segment : pkg.split("\\.")) {
+            if (segment.equals("__tests__") || segment.equals("__TESTS__")) {
+                return false;
+            }
+        }
+        return true;
     }
 
     public static ResourcePath path(String pkg) {

@@ -47,6 +47,16 @@ public class TestTreeBuilderTest {
     }
 
     @Test
+    public void aRootLevelModuleGetsItsOwnNode() {
+        DefaultMutableTreeNode root = TestTreeBuilder.build(List.of("__tests__", "core.__tests__"));
+        assertEquals(2, root.getChildCount());
+        DefaultMutableTreeNode top = child(root, 0);
+        assertEquals("__tests__", top.toString());
+        assertEquals("__tests__", TestTreeBuilder.modulePath(top));
+        assertEquals(null, TestTreeBuilder.modulePath(root));
+    }
+
+    @Test
     public void emptyListHasNoChildren() {
         assertEquals(0, TestTreeBuilder.build(List.of()).getChildCount());
     }

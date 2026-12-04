@@ -32,6 +32,12 @@ public final class TestTreeBuilder {
         DefaultMutableTreeNode root = new DefaultMutableTreeNode(new Node("tests"));
         for (String module : modules) {
             String[] parts = module.split("\\.");
+            if (parts.length == 1) {
+                // A __tests__ module at the script root; the root node is hidden, so give it its own.
+                DefaultMutableTreeNode top = childNamed(root, module);
+                ((Node) top.getUserObject()).modulePath = module;
+                continue;
+            }
             DefaultMutableTreeNode parent = root;
             // The last segment is the __tests__ sentinel; the package is everything before it.
             for (int i = 0; i < parts.length - 1; i++) {

@@ -21,6 +21,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
@@ -258,6 +259,100 @@ public class TestsPanelE2ETest {
     }
 
     @Test
+    public void aSlowDiscoveryReplyDoesNotReplaceANewerTree() throws Exception {
+        gateway.inheritedModules.add("parent.__tests__");
+        open();
+        CountDownLatch release = new CountDownLatch(1);
+        gateway.nextDiscoverGate = release;
+        JCheckBox inherited = onEdt(() -> (JCheckBox) find(panel, c -> c instanceof JCheckBox));
+        onEdt(() -> {
+            inherited.doClick(); // inherited on: this discovery is slow
+            return null;
+        });
+        await(() -> gateway.discoverCalls.size() == 2);
+        onEdt(() -> {
+            inherited.doClick(); // inherited off again: answered at once
+            return null;
+        });
+        await(() -> gateway.discoverReplies.contains(false) && gateway.discoverReplies.size() == 2);
+        release.countDown();
+        await(() -> gateway.discoverReplies.size() == 3);
+        flushEdt();
+        assertFalse(onEdt(() -> inherited.isSelected()));
+        assertFalse("the stale inherited tree must not replace the current one",
+                onEdt(() -> treeLabels().contains("○ parent")));
+    }
+
+    @Test
+    public void runAndCancelStayDisabledWhileAStartIsPending() throws Exception {
+        open();
+        gateway.startGate = new CountDownLatch(1);
+        gateway.status.put("run-1", status("RUNNING", 0, "[]", null));
+        click("Run all");
+        assertFalse(onEdt(() -> button("Run all").isEnabled()));
+        assertFalse("Cancel cannot act before the run has an id", onEdt(() -> button("Cancel").isEnabled()));
+
+        // Reopening the panel refreshes it while the start is still pending.
+        onEdt(() -> {
+            panel.refresh();
+            return null;
+        });
+        await(() -> gateway.discoverCalls.size() == 2);
+        flushEdt();
+        assertFalse(onEdt(() -> button("Run all").isEnabled()));
+
+        gateway.startGate.countDown();
+        awaitText("summary", s -> s.startsWith("Running:"));
+        assertTrue(onEdt(() -> button("Cancel").isEnabled()));
+        assertFalse(onEdt(() -> button("Run all").isEnabled()));
+    }
+
+    @Test
+    public void exportHasNothingOnceANewRunStarts() throws Exception {
+        open();
+        gateway.status.put("run-1", finished("COMPLETED", false));
+        click("Run all");
+        awaitText("summary", s -> s.startsWith("2 passed"));
+
+        gateway.startGate = new CountDownLatch(1);
+        click("Run all");
+        click("Export");
+        assertEquals("Run tests first; there are no results to export.", onEdt(() -> textOf("message")));
+        gateway.startGate.countDown();
+    }
+
+    @Test
+    public void aFailedStatusPollKeepsTrackingTheRun() throws Exception {
+        open();
+        gateway.status.put("run-1", status("RUNNING", 0, "[]", null));
+        click("Run all");
+        awaitText("summary", s -> s.startsWith("Running:"));
+
+        gateway.statusFailure = new Exception("RPC failed", new java.io.IOException("connection reset"));
+        awaitText("message", s -> s.equals("Lost contact with the gateway (connection reset). Retrying..."));
+        assertTrue("Cancel must stay available", onEdt(() -> button("Cancel").isEnabled()));
+        assertFalse(onEdt(() -> button("Run all").isEnabled()));
+
+        gateway.statusFailure = null;
+        gateway.status.put("run-1", finished("COMPLETED", true));
+        awaitText("summary", s -> s.startsWith("3 passed"));
+        assertTrue(onEdt(() -> button("Run all").isEnabled()));
+    }
+
+    @Test
+    public void aRunTheGatewayNoLongerKnowsEndsInThePanel() throws Exception {
+        open();
+        gateway.status.put("run-1", status("RUNNING", 0, "[]", null));
+        click("Run all");
+        awaitText("summary", s -> s.startsWith("Running:"));
+
+        gateway.statusFailure = new Exception("RPC failed", new IllegalArgumentException("unknown run id: run-1"));
+        awaitText("message", s -> s.equals("unknown run id: run-1"));
+        assertTrue(onEdt(() -> button("Run all").isEnabled()));
+        assertFalse(onEdt(() -> button("Cancel").isEnabled()));
+    }
+
+    @Test
     public void gatewayErrorsShowTheRootCause() throws Exception {
         gateway.discoverFailure = new Exception("RPC failed", new IllegalStateException("gateway down"));
         open();
@@ -375,6 +470,14 @@ public class TestsPanelE2ETest {
         }
     }
 
+    /** Lets callbacks already queued on the EDT run. */
+    private static void flushEdt() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            SwingUtilities.invokeAndWait(() -> { });
+            Thread.sleep(20);
+        }
+    }
+
     /** Polls {@code condition} on the EDT. */
     private static void await(BooleanSupplier condition) throws Exception {
         long deadline = System.currentTimeMillis() + 5000;
@@ -480,6 +583,15 @@ public class TestsPanelE2ETest {
         final List<String> cancelled = Collections.synchronizedList(new ArrayList<>());
         final List<Boolean> discoverCalls = Collections.synchronizedList(new ArrayList<>());
         volatile Exception discoverFailure;
+        /** Modules added when inherited tests are included. */
+        final List<String> inheritedModules = new ArrayList<>();
+        /** When set, the next discovery blocks until released. */
+        volatile CountDownLatch nextDiscoverGate;
+        final List<Boolean> discoverReplies = Collections.synchronizedList(new ArrayList<>());
+        /** When set, startTestRun blocks until released. */
+        volatile CountDownLatch startGate;
+        /** When set, status queries fail with it. */
+        volatile Exception statusFailure;
 
         FakeGateway() {
             info.setRunsAllowed(true);
@@ -495,15 +607,35 @@ public class TestsPanelE2ETest {
                             case "getTestingInfo":
                                 return info;
                             case "discoverTests":
-                                discoverCalls.add((Boolean) args[1]);
+                                boolean inherited = (Boolean) args[1];
+                                discoverCalls.add(inherited);
+                                CountDownLatch gate = nextDiscoverGate;
+                                if (gate != null) {
+                                    nextDiscoverGate = null;
+                                    gate.await();
+                                }
                                 if (discoverFailure != null) {
                                     throw discoverFailure;
                                 }
-                                return discovery;
+                                TestDiscovery d = new TestDiscovery();
+                                List<String> modules = new ArrayList<>(discovery.getModules());
+                                if (inherited) {
+                                    modules.addAll(inheritedModules);
+                                }
+                                d.setModules(modules);
+                                d.setFrameworkSource(discovery.getFrameworkSource());
+                                discoverReplies.add(inherited);
+                                return d;
                             case "startTestRun":
+                                if (startGate != null) {
+                                    startGate.await();
+                                }
                                 starts.add(args[5] + "|" + args[2] + "|" + args[3]);
                                 return "run-" + starts.size();
                             case "getTestRunStatus":
+                                if (statusFailure != null) {
+                                    throw statusFailure;
+                                }
                                 TestRunStatus s = status.get((String) args[0]);
                                 if (s == null) {
                                     throw new IllegalStateException("no status for " + args[0]);
