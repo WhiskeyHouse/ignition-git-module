@@ -68,6 +68,11 @@ public class GitBaseAction extends BaseAction {
         DOCS(
             "DesignerHook.Actions.Docs",
             "/com/axone_io/ignition/git/icons/ic_docs.svg"
+        ),
+
+        TESTS(
+            "DesignerHook.Actions.Tests",
+            "/com/axone_io/ignition/git/icons/ic_tests.svg"
         );
 
         private final String baseBundleKey;
@@ -269,6 +274,10 @@ public class GitBaseAction extends BaseAction {
                 case DOCS:
                     confirmPopup = Boolean.FALSE;
                     openDocsViewer(projectName);
+                    break;
+                case TESTS:
+                    confirmPopup = Boolean.FALSE;
+                    showTestsPanel();
                     break;
             }
             if(confirmPopup) SwingUtilities.invokeLater(new Thread(() -> showConfirmPopup(message, messageType)));

@@ -1,0 +1,481 @@
+package com.axone_io.ignition.git.testing;
+
+import com.axone_io.ignition.git.GitScriptInterface;
+import com.axone_io.ignition.git.dto.TestDiscovery;
+import com.axone_io.ignition.git.dto.TestRunStatus;
+import com.axone_io.ignition.git.dto.TestingInfo;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
+import com.inductiveautomation.ignition.designer.model.DesignerContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import javax.swing.*;
+import javax.swing.table.AbstractTableModel;
+import javax.swing.tree.DefaultMutableTreeNode;
+import javax.swing.tree.DefaultTreeCellRenderer;
+import javax.swing.tree.DefaultTreeModel;
+import javax.swing.tree.TreePath;
+import java.awt.*;
+import java.awt.datatransfer.StringSelection;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+/**
+ * The Designer's Tests panel: the open project's test modules, run controls, and results.
+ * Tests run on the gateway against the saved project.
+ */
+public class TestsPanel extends JPanel {
+    private static final Logger logger = LoggerFactory.getLogger(TestsPanel.class);
+    public static final String FRAME_KEY = "git-tests";
+
+    private final DesignerContext context;
+    private final Supplier<GitScriptInterface> rpc;
+    private final String projectName;
+
+    private final JTree tree = new JTree(new DefaultTreeModel(TestTreeBuilder.build(List.of())));
+    private final ResultsTableModel tableModel = new ResultsTableModel();
+    private final JTable table = new JTable(tableModel);
+    private final JTextArea traceback = new JTextArea();
+    private final JLabel message = new JLabel(" ");
+    private final JLabel summary = new JLabel(" ");
+    private final JCheckBox includeInherited = new JCheckBox("Include inherited tests");
+    private final JButton runSelected = new JButton("Run selected");
+    private final JButton runAll = new JButton("Run all");
+    private final JButton runUnit = new JButton("Run unit only");
+    private final JButton cancel = new JButton("Cancel");
+    private final JButton refresh = new JButton("Refresh");
+    private final JButton newFile = new JButton("New test file");
+    private final JButton export = new JButton("Export");
+    private final JPanel emptyState = new JPanel(new FlowLayout(FlowLayout.LEFT));
+    private final JPanel treeHolder = new JPanel(new CardLayout());
+
+    private final Map<String, String> moduleStatus = new HashMap<>();
+    private final Timer poll = new Timer(1000, e -> pollStatus());
+    private boolean runsAllowed;
+    private String refusalReason;
+    private String runId;
+    private TestRunStatus last;
+
+    public TestsPanel(DesignerContext context, Supplier<GitScriptInterface> rpc, String projectName) {
+        super(new BorderLayout());
+        this.context = context;
+        this.rpc = rpc;
+        this.projectName = projectName;
+        layoutPanel();
+        wireActions();
+        setRunning(false);
+        refresh();
+    }
+
+    private void layoutPanel() {
+        JToolBar bar = new JToolBar();
+        bar.setFloatable(false);
+        for (JComponent c : new JComponent[]{runSelected, runAll, runUnit, cancel, refresh, newFile, export}) {
+            bar.add(c);
+        }
+        bar.addSeparator();
+        bar.add(includeInherited);
+
+        JPanel north = new JPanel(new BorderLayout());
+        north.add(bar, BorderLayout.NORTH);
+        message.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));
+        north.add(message, BorderLayout.SOUTH);
+        add(north, BorderLayout.NORTH);
+
+        tree.setRootVisible(false);
+        tree.setShowsRootHandles(true);
+        tree.setCellRenderer(new StatusRenderer());
+        JButton emptyNew = new JButton("New test file");
+        emptyNew.addActionListener(e -> newTestFile());
+        emptyState.add(new JLabel("No tests in this project yet."));
+        emptyState.add(emptyNew);
+        treeHolder.add(new JScrollPane(tree), "tree");
+        treeHolder.add(emptyState, "empty");
+
+        traceback.setEditable(false);
+        traceback.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        JSplitPane results = new JSplitPane(JSplitPane.VERTICAL_SPLIT, new JScrollPane(table),
+                new JScrollPane(traceback));
+        results.setResizeWeight(0.7);
+        JPanel right = new JPanel(new BorderLayout());
+        right.add(results, BorderLayout.CENTER);
+        summary.setBorder(BorderFactory.createEmptyBorder(2, 6, 2, 6));
+        right.add(summary, BorderLayout.SOUTH);
+
+        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, treeHolder, right);
+        split.setResizeWeight(0.3);
+        add(split, BorderLayout.CENTER);
+    }
+
+    private void wireActions() {
+        runSelected.addActionListener(e -> runSelection());
+        runAll.addActionListener(e -> start(null, null, "all"));
+        runUnit.addActionListener(e -> start(null, null, "unit"));
+        cancel.addActionListener(e -> cancelRun());
+        refresh.addActionListener(e -> refresh());
+        includeInherited.addActionListener(e -> refresh());
+        newFile.addActionListener(e -> newTestFile());
+        export.addActionListener(e -> exportResults());
+        table.getSelectionModel().addListSelectionListener(e -> {
+            int row = table.getSelectedRow();
+            traceback.setText(row < 0 ? "" : nullToEmpty(tableModel.rows.get(row).traceback()));
+            traceback.setCaretPosition(0);
+        });
+        table.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                int row = table.getSelectedRow();
+                if (e.getClickCount() == 2 && row >= 0) {
+                    openModule(tableModel.rows.get(row).module());
+                }
+            }
+        });
+        tree.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                TreePath p = tree.getPathForLocation(e.getX(), e.getY());
+                if (e.getClickCount() == 2 && p != null) {
+                    String module = TestTreeBuilder.modulePath((DefaultMutableTreeNode) p.getLastPathComponent());
+                    if (module != null) {
+                        openModule(module);
+                    }
+                }
+            }
+        });
+    }
+
+    /** Reloads the gate state and the module list. */
+    public void refresh() {
+        boolean inherited = includeInherited.isSelected();
+        background(() -> {
+            TestingInfo info = rpc.get().getTestingInfo(projectName);
+            TestDiscovery discovery = rpc.get().discoverTests(projectName, inherited);
+            return new Object[]{info, discovery};
+        }, r -> {
+            TestingInfo info = (TestingInfo) r[0];
+            TestDiscovery discovery = (TestDiscovery) r[1];
+            runsAllowed = info.isRunsAllowed();
+            refusalReason = info.getRefusalReason();
+            DefaultMutableTreeNode root = TestTreeBuilder.build(discovery.getModules());
+            tree.setModel(new DefaultTreeModel(root));
+            for (int i = 0; i < tree.getRowCount(); i++) {
+                tree.expandRow(i);
+            }
+            ((CardLayout) treeHolder.getLayout()).show(treeHolder,
+                    discovery.getModules().isEmpty() ? "empty" : "tree");
+            setRunning(runId != null);
+            showMessage(frameworkNotice(info, discovery));
+        });
+    }
+
+    private String frameworkNotice(TestingInfo info, TestDiscovery discovery) {
+        if (!runsAllowed) {
+            return refusalReason;
+        }
+        if ("project".equals(discovery.getFrameworkSource())
+                && !info.getFrameworkVersion().equals(discovery.getProjectFrameworkVersion())) {
+            String v = discovery.getProjectFrameworkVersion();
+            return "Using the project's testing package (version " + (v == null ? "unknown" : v)
+                    + "); the module's framework is " + info.getFrameworkVersion() + ".";
+        }
+        return " ";
+    }
+
+    private void runSelection() {
+        TreePath p = tree.getSelectionPath();
+        String module = p == null ? null : TestTreeBuilder.modulePath((DefaultMutableTreeNode) p.getLastPathComponent());
+        if (module != null) {
+            start(null, module, "all");
+        } else if (p != null && p.getPathCount() > 1) {
+            start(packageOf(p), null, "all");
+        } else {
+            showMessage("Select a test module or package first.");
+        }
+    }
+
+    private static String packageOf(TreePath p) {
+        StringBuilder sb = new StringBuilder();
+        Object[] parts = p.getPath();
+        for (int i = 1; i < parts.length; i++) {
+            if (sb.length() > 0) {
+                sb.append('.');
+            }
+            sb.append(parts[i]);
+        }
+        return sb.append('.').toString();
+    }
+
+    private void start(String packagePrefix, String module, String mode) {
+        String warning = context.getProject().getChanges().isEmpty() ? null
+                : "Tests run the saved project. You have unsaved changes.";
+        boolean inherited = includeInherited.isSelected();
+        moduleStatus.clear();
+        tableModel.setRows(List.of());
+        traceback.setText("");
+        summary.setText("Running...");
+        setRunning(true);
+        background(() -> rpc.get().startTestRun(projectName, inherited, packagePrefix, module, null, mode), id -> {
+            runId = id;
+            showMessage(warning == null ? " " : warning);
+            poll.start();
+        }, this::runEnded);
+    }
+
+    private void pollStatus() {
+        String id = runId;
+        if (id == null) {
+            poll.stop();
+            return;
+        }
+        background(() -> rpc.get().getTestRunStatus(id), status -> {
+            last = status;
+            for (JsonElement m : JsonParser.parseString(status.getPartialResultsJson()).getAsJsonArray()) {
+                String json = m.toString();
+                moduleStatus.put(m.getAsJsonObject().get("module").getAsString(), TestResultsModel.moduleStatus(json));
+            }
+            tree.repaint();
+            if ("RUNNING".equals(status.getState())) {
+                TestResultsModel partial = TestResultsModel.parseModules(status.getPartialResultsJson());
+                tableModel.setRows(partial.rows());
+                summary.setText("Running: " + status.getModulesDone() + " modules done. " + partial.summary());
+                return;
+            }
+            poll.stop();
+            runId = null;
+            setRunning(false);
+            if (status.getResultJson() != null) {
+                TestResultsModel result = TestResultsModel.parse(status.getResultJson());
+                tableModel.setRows(result.rows());
+                summary.setText(stateLabel(status.getState()) + result.summary());
+            } else {
+                summary.setText(stateLabel(status.getState()));
+            }
+            if (status.getError() != null) {
+                showMessage(status.getError());
+                traceback.setText(nullToEmpty(status.getTraceback()));
+            }
+        }, e -> {
+            poll.stop();
+            runEnded(e);
+        });
+    }
+
+    private static String stateLabel(String state) {
+        switch (state) {
+            case "COMPLETED":
+                return "";
+            case "CANCELLED":
+                return "Cancelled. ";
+            case "TIMED_OUT":
+                return "Timed out. ";
+            case "INVALID":
+                return "Invalid selection. ";
+            default:
+                return "Run failed. ";
+        }
+    }
+
+    private void runEnded(Exception e) {
+        runId = null;
+        setRunning(false);
+        summary.setText(" ");
+        showMessage(rootMessage(e));
+    }
+
+    private void cancelRun() {
+        String id = runId;
+        if (id != null) {
+            background(() -> rpc.get().cancelTestRun(id), ok -> showMessage("Cancelling after the current module..."));
+        }
+    }
+
+    private void setRunning(boolean running) {
+        boolean canRun = !running && runsAllowed;
+        runSelected.setEnabled(canRun);
+        runAll.setEnabled(canRun);
+        runUnit.setEnabled(canRun);
+        cancel.setEnabled(running);
+        refresh.setEnabled(!running);
+        includeInherited.setEnabled(!running);
+    }
+
+    private void newTestFile() {
+        String pkg = JOptionPane.showInputDialog(this, "Package for the new tests (for example core.mes):",
+                "New test file", JOptionPane.PLAIN_MESSAGE);
+        if (pkg == null) {
+            return;
+        }
+        pkg = pkg.trim();
+        if (!NewTestFile.validPackage(pkg)) {
+            showMessage("'" + pkg + "' is not a valid package name.");
+            return;
+        }
+        String finalPkg = pkg;
+        try {
+            context.getProject().createResourceSafe(NewTestFile.path(pkg),
+                    b -> b.putData("code.py", NewTestFile.template(finalPkg).getBytes(StandardCharsets.UTF_8)));
+            showMessage("Created " + pkg + ".__tests__. Save the project, then Refresh to run it.");
+        } catch (Exception e) {
+            logger.warn("Could not create the test file for {}", pkg, e);
+            showMessage("Could not create the test file: " + rootMessage(e));
+        }
+    }
+
+    private void exportResults() {
+        if (last == null || last.getResultJson() == null) {
+            showMessage("Run tests first; there are no results to export.");
+            return;
+        }
+        String[] options = {"JSON", "JUnit XML"};
+        int choice = JOptionPane.showOptionDialog(this, "Export format", "Export results",
+                JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, options, options[0]);
+        if (choice < 0) {
+            return;
+        }
+        boolean junit = choice == 1;
+        if (junit && last.getJunitXml() == null) {
+            showMessage("This run has no JUnit report.");
+            return;
+        }
+        JFileChooser chooser = new JFileChooser();
+        chooser.setSelectedFile(new File(projectName + "-tests" + (junit ? ".xml" : ".json")));
+        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+            return;
+        }
+        try {
+            Files.writeString(chooser.getSelectedFile().toPath(), junit ? last.getJunitXml() : last.getResultJson());
+            showMessage("Exported to " + chooser.getSelectedFile());
+        } catch (Exception e) {
+            showMessage("Export failed: " + rootMessage(e));
+        }
+    }
+
+    private void openModule(String module) {
+        if (!ScriptOpener.open(context, module)) {
+            Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(module), null);
+            showMessage("Could not open " + module + " in the editor; its path is on the clipboard.");
+        }
+    }
+
+    private void showMessage(String text) {
+        message.setText(text == null || text.isEmpty() ? " " : text);
+    }
+
+    private <T> void background(Callable<T> work, Consumer<T> done) {
+        background(work, done, e -> showMessage(rootMessage(e)));
+    }
+
+    /** Runs an RPC call off the EDT and hands the result (or failure) back on it. */
+    private <T> void background(Callable<T> work, Consumer<T> done, Consumer<Exception> failed) {
+        new SwingWorker<T, Void>() {
+            @Override
+            protected T doInBackground() throws Exception {
+                return work.call();
+            }
+
+            @Override
+            protected void done() {
+                try {
+                    done.accept(get());
+                } catch (Exception e) {
+                    logger.debug("Tests panel call failed", e);
+                    failed.accept(e);
+                }
+            }
+        }.execute();
+    }
+
+    private static String rootMessage(Throwable e) {
+        Throwable t = e;
+        while (t.getCause() != null && t.getCause() != t) {
+            t = t.getCause();
+        }
+        return t.getMessage() != null ? t.getMessage() : t.toString();
+    }
+
+    private static String nullToEmpty(String s) {
+        return s == null ? "" : s;
+    }
+
+    /** Prefixes module nodes with their last status. */
+    private final class StatusRenderer extends DefaultTreeCellRenderer {
+        @Override
+        public Component getTreeCellRendererComponent(JTree t, Object value, boolean sel, boolean expanded,
+                                                      boolean leaf, int row, boolean hasFocus) {
+            super.getTreeCellRendererComponent(t, value, sel, expanded, leaf, row, hasFocus);
+            String module = TestTreeBuilder.modulePath((DefaultMutableTreeNode) value);
+            if (module != null) {
+                String status = moduleStatus.get(module);
+                String mark = status == null ? "○ " : switch (status) {
+                    case "passed" -> "✔ ";
+                    case "failed" -> "✖ ";
+                    case "error" -> "⚠ ";
+                    default -> "– ";
+                };
+                setText(mark + value);
+                if (!sel && status != null) {
+                    setForeground(switch (status) {
+                        case "passed" -> new Color(46, 125, 50);
+                        case "failed", "error" -> new Color(198, 40, 40);
+                        default -> Color.GRAY;
+                    });
+                }
+            }
+            return this;
+        }
+    }
+
+    private static final class ResultsTableModel extends AbstractTableModel {
+        private static final String[] COLUMNS = {"Module", "Test", "Status", "Duration (ms)", "Message"};
+        List<TestResultsModel.Row> rows = new ArrayList<>();
+
+        void setRows(List<TestResultsModel.Row> newRows) {
+            rows = new ArrayList<>(newRows);
+            fireTableDataChanged();
+        }
+
+        @Override
+        public int getRowCount() {
+            return rows.size();
+        }
+
+        @Override
+        public int getColumnCount() {
+            return COLUMNS.length;
+        }
+
+        @Override
+        public String getColumnName(int column) {
+            return COLUMNS[column];
+        }
+
+        @Override
+        public Object getValueAt(int row, int column) {
+            TestResultsModel.Row r = rows.get(row);
+            switch (column) {
+                case 0:
+                    return r.module();
+                case 1:
+                    return r.test();
+                case 2:
+                    return r.status();
+                case 3:
+                    return r.durationMs();
+                default:
+                    return r.message();
+            }
+        }
+    }
+}

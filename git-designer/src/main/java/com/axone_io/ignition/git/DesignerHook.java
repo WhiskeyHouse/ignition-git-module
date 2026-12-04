@@ -21,7 +21,9 @@ import com.inductiveautomation.ignition.designer.model.SaveContext;
 import com.inductiveautomation.ignition.designer.navtree.model.AbstractNavTreeNode;
 import com.inductiveautomation.ignition.designer.navtree.NavTreePanel;
 import com.jidesoft.action.DockableBarManager;
+import com.jidesoft.docking.DockContext;
 import com.jidesoft.docking.DockableFrame;
+import com.axone_io.ignition.git.testing.TestsPanel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -182,9 +184,39 @@ public class DesignerHook extends AbstractDesignerModuleHook {
         toolbar.add(new GitBaseAction(GitBaseAction.GitActionType.IMPORT));
         toolbar.add(new GitBaseAction(GitBaseAction.GitActionType.EXPORT));
         toolbar.add(new GitBaseAction(GitBaseAction.GitActionType.DOCS));
+        toolbar.add(new GitBaseAction(GitBaseAction.GitActionType.TESTS));
         toolbar.add(new GitBaseAction(GitBaseAction.GitActionType.REPO));
 
         toolBarManager.addDockableBar(toolbar);
+    }
+
+    private static DockableFrame testsFrame;
+    private static TestsPanel testsPanel;
+
+    @Override
+    public List<DockableFrame> getFrames() {
+        testsFrame = new DockableFrame(TestsPanel.FRAME_KEY,
+                IconUtils.getIcon("/com/axone_io/ignition/git/icons/ic_tests.svg"));
+        testsFrame.setTitle("Tests");
+        testsFrame.setTabTitle("Tests");
+        testsFrame.getContext().setInitMode(DockContext.STATE_HIDDEN);
+        testsFrame.getContext().setInitSide(DockContext.DOCK_SIDE_SOUTH);
+        testsFrame.getContentPane().setLayout(new java.awt.BorderLayout());
+        return List.of(testsFrame);
+    }
+
+    /** Shows the Tests panel, building it on first use (it needs the RPC link and project name). */
+    public static void showTestsPanel() {
+        if (testsFrame == null) {
+            return;
+        }
+        if (testsPanel == null) {
+            testsPanel = new TestsPanel(context, () -> rpc, projectName);
+            testsFrame.getContentPane().add(testsPanel, java.awt.BorderLayout.CENTER);
+        } else {
+            testsPanel.refresh();
+        }
+        context.getDockingManager().showFrame(TestsPanel.FRAME_KEY);
     }
 
     private void initDocsContextMenu() {
