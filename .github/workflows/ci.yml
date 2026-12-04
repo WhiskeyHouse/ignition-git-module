@@ -50,6 +50,14 @@ jobs:
         env:
           JAVA_HOME: ${{ env.JAVA_HOME }}
 
+      - name: Upload Tests panel screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tests-panel-screenshots
+          path: git-designer/target/tests-panel-screenshots/
+          if-no-files-found: ignore
+
       - name: Check the vendored testing framework against its release
         env:
           GH_TOKEN: ${{ secrets.IGNITION_CLI_READ_TOKEN || github.token }}

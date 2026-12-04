@@ -23,6 +23,7 @@ import com.inductiveautomation.ignition.designer.navtree.NavTreePanel;
 import com.jidesoft.action.DockableBarManager;
 import com.jidesoft.docking.DockContext;
 import com.jidesoft.docking.DockableFrame;
+import com.axone_io.ignition.git.testing.DesignerTestsHost;
 import com.axone_io.ignition.git.testing.TestsPanel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -211,7 +212,7 @@ public class DesignerHook extends AbstractDesignerModuleHook {
             return;
         }
         if (testsPanel == null) {
-            testsPanel = new TestsPanel(context, () -> rpc, projectName);
+            testsPanel = new TestsPanel(new DesignerTestsHost(context), () -> rpc, projectName);
             testsFrame.getContentPane().add(testsPanel, java.awt.BorderLayout.CENTER);
         } else {
             testsPanel.refresh();

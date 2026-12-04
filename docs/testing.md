@@ -45,6 +45,12 @@ Open it from the Git toolbar (**Tests**). It docks at the bottom of the Designer
 
 Tests run the **saved** project. With unsaved changes the panel warns and runs the saved version.
 
+`TestsPanelE2ETest` drives the panel headless against a fake gateway: discover, run, progress,
+cancel, back-to-back runs, the safety gate, new test file, and open-or-copy. It writes a screenshot of
+each state to `git-designer/target/tests-panel-screenshots/`. CI uploads them as the
+`tests-panel-screenshots` artifact. Docking and the project browser need a real Designer and are not
+covered.
+
 ## HTTP Routes
 
 Mounted under `/data/git`. Both accept an API token (`X-Ignition-API-Token`) or a gateway session.

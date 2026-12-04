@@ -6,7 +6,6 @@ import com.axone_io.ignition.git.dto.TestRunStatus;
 import com.axone_io.ignition.git.dto.TestingInfo;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
-import com.inductiveautomation.ignition.designer.model.DesignerContext;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -17,11 +16,9 @@ import javax.swing.tree.DefaultTreeCellRenderer;
 import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreePath;
 import java.awt.*;
-import java.awt.datatransfer.StringSelection;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.File;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -39,7 +36,7 @@ public class TestsPanel extends JPanel {
     private static final Logger logger = LoggerFactory.getLogger(TestsPanel.class);
     public static final String FRAME_KEY = "git-tests";
 
-    private final DesignerContext context;
+    private final TestsPanelHost host;
     private final Supplier<GitScriptInterface> rpc;
     private final String projectName;
 
@@ -61,17 +58,26 @@ public class TestsPanel extends JPanel {
     private final JPanel treeHolder = new JPanel(new CardLayout());
 
     private final Map<String, String> moduleStatus = new HashMap<>();
-    private final Timer poll = new Timer(1000, e -> pollStatus());
+    private final Timer poll;
     private boolean runsAllowed;
     private String refusalReason;
     private final RunPoll run = new RunPoll();
     private TestRunStatus last;
 
-    public TestsPanel(DesignerContext context, Supplier<GitScriptInterface> rpc, String projectName) {
+    public TestsPanel(TestsPanelHost host, Supplier<GitScriptInterface> rpc, String projectName) {
+        this(host, rpc, projectName, 1000);
+    }
+
+    TestsPanel(TestsPanelHost host, Supplier<GitScriptInterface> rpc, String projectName, int pollMillis) {
         super(new BorderLayout());
-        this.context = context;
+        this.host = host;
         this.rpc = rpc;
         this.projectName = projectName;
+        this.poll = new Timer(pollMillis, e -> pollStatus());
+        message.setName("message");
+        summary.setName("summary");
+        traceback.setName("traceback");
+        emptyState.setName("empty");
         layoutPanel();
         wireActions();
         setRunning(false);
@@ -218,8 +224,8 @@ public class TestsPanel extends JPanel {
     }
 
     private void start(String packagePrefix, String module, String mode) {
-        String warning = context.getProject().getChanges().isEmpty() ? null
-                : "Tests run the saved project. You have unsaved changes.";
+        String warning = host.hasUnsavedChanges() ? "Tests run the saved project. You have unsaved changes."
+                : null;
         boolean inherited = includeInherited.isSelected();
         moduleStatus.clear();
         tableModel.setRows(List.of());
@@ -322,8 +328,7 @@ public class TestsPanel extends JPanel {
     }
 
     private void newTestFile() {
-        String pkg = JOptionPane.showInputDialog(this, "Package for the new tests (for example core.mes):",
-                "New test file", JOptionPane.PLAIN_MESSAGE);
+        String pkg = host.askPackage(this);
         if (pkg == null) {
             return;
         }
@@ -332,10 +337,8 @@ public class TestsPanel extends JPanel {
             showMessage("'" + pkg + "' is not a valid package name.");
             return;
         }
-        String finalPkg = pkg;
         try {
-            context.getProject().createResourceSafe(NewTestFile.path(pkg),
-                    b -> b.putData("code.py", NewTestFile.template(finalPkg).getBytes(StandardCharsets.UTF_8)));
+            host.createTestFile(pkg);
             showMessage("Created " + pkg + ".__tests__. Save the project, then Refresh to run it.");
         } catch (Exception e) {
             logger.warn("Could not create the test file for {}", pkg, e);
@@ -373,8 +376,8 @@ public class TestsPanel extends JPanel {
     }
 
     private void openModule(String module) {
-        if (!ScriptOpener.open(context, module)) {
-            Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(module), null);
+        if (!host.openModule(module)) {
+            host.copyToClipboard(module);
             showMessage("Could not open " + module + " in the editor; its path is on the clipboard.");
         }
     }
