@@ -23,6 +23,8 @@ import com.inductiveautomation.ignition.designer.navtree.NavTreePanel;
 import com.jidesoft.action.DockableBarManager;
 import com.jidesoft.docking.DockContext;
 import com.jidesoft.docking.DockableFrame;
+import com.jidesoft.docking.event.DockableFrameAdapter;
+import com.jidesoft.docking.event.DockableFrameEvent;
 import com.axone_io.ignition.git.testing.DesignerTestsHost;
 import com.axone_io.ignition.git.testing.TestsPanel;
 import org.slf4j.Logger;
@@ -203,6 +205,13 @@ public class DesignerHook extends AbstractDesignerModuleHook {
         testsFrame.getContext().setInitMode(DockContext.STATE_HIDDEN);
         testsFrame.getContext().setInitSide(DockContext.DOCK_SIDE_SOUTH);
         testsFrame.getContentPane().setLayout(new java.awt.BorderLayout());
+        // The frame can be shown from the toolbar, View > Panels, or a restored layout: build the panel on any of them.
+        testsFrame.addDockableFrameListener(new DockableFrameAdapter() {
+            @Override
+            public void dockableFrameShown(DockableFrameEvent e) {
+                ensureTestsPanel();
+            }
+        });
         return List.of(testsFrame);
     }
 
@@ -211,13 +220,23 @@ public class DesignerHook extends AbstractDesignerModuleHook {
         if (testsFrame == null) {
             return;
         }
-        if (testsPanel == null) {
-            testsPanel = new TestsPanel(new DesignerTestsHost(context), () -> rpc, projectName);
-            testsFrame.getContentPane().add(testsPanel, java.awt.BorderLayout.CENTER);
-        } else {
+        if (!ensureTestsPanel()) {
             testsPanel.refresh();
         }
         context.getDockingManager().showFrame(TestsPanel.FRAME_KEY);
+    }
+
+    /** Builds the Tests panel into its frame once. True when it was built by this call. */
+    private static boolean ensureTestsPanel() {
+        if (testsPanel != null || testsFrame == null || context == null) {
+            return false;
+        }
+        testsPanel = new TestsPanel(new DesignerTestsHost(context), () -> rpc, projectName);
+        testsFrame.getContentPane().add(testsPanel, java.awt.BorderLayout.CENTER);
+        // The frame may already be showing; lay it out again so the panel appears.
+        testsFrame.getContentPane().revalidate();
+        testsFrame.getContentPane().repaint();
+        return true;
     }
 
     private void initDocsContextMenu() {
