@@ -236,6 +236,17 @@ public class TestRunManagerTest {
     }
 
     @Test
+    public void aRunThatThrowsPastItsTimeoutEndsTimedOut() throws Exception {
+        manager((project, request, listener) -> {
+            clock.advance(Duration.ofMinutes(31));
+            throw new IllegalStateException("executor broke");
+        }, Duration.ofMinutes(30));
+        String id = manager.start("P", request());
+        manager.awaitIdle("P", Duration.ofSeconds(5));
+        assertEquals("TIMED_OUT", manager.status(id).getState());
+    }
+
+    @Test
     public void finishedRunsExpireAfterTenMinutes() {
         manager(((project, request, listener) -> OK), Duration.ofMinutes(30));
         String id = manager.start("P", request());

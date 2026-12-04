@@ -159,6 +159,7 @@ public class TestRunManager {
         }
 
         synchronized void fail(Exception e) {
+            checkTimeout();
             if (error == null) {
                 error = e.getMessage() != null ? e.getMessage() : e.toString();
             }

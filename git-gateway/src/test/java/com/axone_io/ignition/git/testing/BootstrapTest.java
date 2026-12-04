@@ -193,6 +193,18 @@ public class BootstrapTest {
     }
 
     @Test
+    public void brokenProjectCopyIsReportedNotReplaced() {
+        // OwnFramework has testing/runner on disk, but off-gateway it cannot be imported:
+        // the same as a project copy whose own imports fail. The bundled copy must not stand in.
+        JsonObject r = run(request("run", "OwnFramework"), new RecordingListener());
+        assertEquals(r.toString(), "error", r.get("kind").getAsString());
+        assertEquals("project", r.get("framework_source").getAsString());
+        assertTrue(r.toString(), r.get("error").getAsString()
+                .startsWith("The project's own testing framework could not be imported"));
+        assertFalse(py.eval("'testing.runner' in __import__('sys').modules").__nonzero__());
+    }
+
+    @Test
     public void reseedsWhenHashChanges() {
         run(request("run", "Plain"), new RecordingListener(), "hash-one");
         JsonObject r = run(request("run", "Plain"), new RecordingListener(), "hash-two");

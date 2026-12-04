@@ -293,17 +293,34 @@ public class TestsPanelE2ETest {
     }
 
     @Test
+    public void disposeStopsPolling() throws Exception {
+        // The Designer disposes the panel when another project opens; a running poll must not outlive it.
+        open();
+        gateway.status.put("run-1", status("RUNNING", 0, "[]", null));
+        click("Run all");
+        await(() -> gateway.statusCalls.get() >= 2);
+        onEdt(() -> {
+            panel.dispose();
+            return null;
+        });
+        int calls = gateway.statusCalls.get();
+        Thread.sleep(300);
+        assertTrue("polls after dispose: " + (gateway.statusCalls.get() - calls), gateway.statusCalls.get() <= calls + 1);
+    }
+
+    @Test
     public void aSlowDiscoveryReplyDoesNotReplaceANewerTree() throws Exception {
         gateway.inheritedModules.add("parent.__tests__");
         open();
         CountDownLatch release = new CountDownLatch(1);
-        gateway.nextDiscoverGate = release;
+        gateway.nextDiscoverGate.set(release);
         JCheckBox inherited = onEdt(() -> (JCheckBox) find(panel, c -> c instanceof JCheckBox));
         onEdt(() -> {
             inherited.doClick(); // inherited on: this discovery is slow
             return null;
         });
-        await(() -> gateway.discoverCalls.size() == 2);
+        // Wait until the inherited-on request holds the gate, so the newer request cannot take it.
+        gateway.discoverGateTaken.await();
         onEdt(() -> {
             inherited.doClick(); // inherited off again: answered at once
             return null;
@@ -639,7 +656,9 @@ public class TestsPanelE2ETest {
         /** Modules added when inherited tests are included. */
         final List<String> inheritedModules = new ArrayList<>();
         /** When set, the next discovery blocks until released. */
-        volatile CountDownLatch nextDiscoverGate;
+        final AtomicReference<CountDownLatch> nextDiscoverGate = new AtomicReference<>();
+        /** Released once a discovery has taken nextDiscoverGate. */
+        final CountDownLatch discoverGateTaken = new CountDownLatch(1);
         final List<Boolean> discoverReplies = Collections.synchronizedList(new ArrayList<>());
         /** When set, startTestRun blocks until released. */
         volatile CountDownLatch startGate;
@@ -647,6 +666,7 @@ public class TestsPanelE2ETest {
         volatile Exception statusFailure;
         /** Set after a test: every run reports finished, so no panel keeps polling. */
         volatile boolean closed;
+        final java.util.concurrent.atomic.AtomicInteger statusCalls = new java.util.concurrent.atomic.AtomicInteger();
 
         FakeGateway() {
             info.setRunsAllowed(true);
@@ -664,9 +684,9 @@ public class TestsPanelE2ETest {
                             case "discoverTests":
                                 boolean inherited = (Boolean) args[1];
                                 discoverCalls.add(inherited);
-                                CountDownLatch gate = nextDiscoverGate;
+                                CountDownLatch gate = nextDiscoverGate.getAndSet(null);
                                 if (gate != null) {
-                                    nextDiscoverGate = null;
+                                    discoverGateTaken.countDown();
                                     gate.await();
                                 }
                                 if (discoverFailure != null) {
@@ -688,6 +708,7 @@ public class TestsPanelE2ETest {
                                 starts.add(args[5] + "|" + args[2] + "|" + args[3]);
                                 return "run-" + starts.size();
                             case "getTestRunStatus":
+                                statusCalls.incrementAndGet();
                                 if (closed) {
                                     return finished("COMPLETED", true);
                                 }

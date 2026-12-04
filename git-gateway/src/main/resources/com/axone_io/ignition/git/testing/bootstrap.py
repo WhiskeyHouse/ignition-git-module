@@ -21,6 +21,9 @@ def _ign_main(framework, framework_version, framework_hash, request, listener):
 	class _Cancelled(Exception):
 		pass
 
+	class _BrokenProjectCopy(Exception):
+		pass
+
 	def seeded_names():
 		return [name for name, mod in sys.modules.items()
 				if (name == "testing" or name.startswith("testing."))
@@ -34,8 +37,14 @@ def _ign_main(framework, framework_version, framework_hash, request, listener):
 			import testing.runner
 			return sys.modules["testing.runner"], parked
 		except ImportError:
+			failure = traceback.format_exc()
 			for name in [n for n in sys.modules if n == "testing" or n.startswith("testing.")]:
 				sys.modules.pop(name, None)
+			# Only an absent project copy may be replaced by the bundled one. A copy that is
+			# on disk but fails to import must be reported, or tests run against other code.
+			# Imports always resolve through parent projects, so the check does too.
+			if project_copy_on_disk(private_module("runner"), project, True) is not None:
+				raise _BrokenProjectCopy(failure)
 			return None, parked
 
 	def seed(parked):
@@ -144,6 +153,9 @@ def _ign_main(framework, framework_version, framework_hash, request, listener):
 			reporter = sys.modules.get("testing.reporter")
 			source = "module"
 			project_version = None
+	except _BrokenProjectCopy as e:
+		return response("error", error="The project's own testing framework could not be imported: "
+						+ str(e).strip().splitlines()[-1], traceback=str(e), framework_source="project")
 	except Exception as e:
 		return response("error", error=str(e), traceback=traceback.format_exc())
 

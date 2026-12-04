@@ -285,6 +285,12 @@ public class TestsPanel extends JPanel {
         }, this::runEnded);
     }
 
+    /** Stops polling for good; the Designer calls this when the panel's project closes. */
+    public void dispose() {
+        poll.stop();
+        run.end();
+    }
+
     private void pollStatus() {
         if (run.current() == null) {
             poll.stop();

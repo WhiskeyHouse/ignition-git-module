@@ -457,5 +457,13 @@ public class DesignerHook extends AbstractDesignerModuleHook {
         if (sharedPopupMenuRef != null && docsPopupListener != null) {
             sharedPopupMenuRef.removePopupMenuListener(docsPopupListener);
         }
+
+        // Opening another project replaces this hook but not the statics: the next hook's frame
+        // must get a panel built for its own project.
+        if (testsPanel != null) {
+            testsPanel.dispose();
+        }
+        testsPanel = null;
+        testsFrame = null;
     }
 }
