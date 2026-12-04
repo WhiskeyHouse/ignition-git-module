@@ -28,28 +28,131 @@ The project does not need its own copy of `testing`. The module ships the framew
 for the run. If the project has its own `testing` package, the tests' `testing.*` imports use that
 copy and the panel shows its version. The module's framework still drives the run.
 
+## Testing Tags
+
+Tests run in the gateway's script context, so `system.tag.*` works directly. Tag writes are real:
+they change tags on the gateway the tests run on. Create memory tags in a throwaway folder in
+`@setup` and delete them in `@teardown`. Never write to live tags.
+
+```python
+from testing.decorators import test, setup, teardown
+from testing.assertions import assert_equal
+
+BASE = "[default]_tests_/lots"
+
+
+@setup
+def make_tags():
+	system.tag.configure("[default]_tests_", [{"name": "lots", "tagType": "Folder", "tags": [
+		{"name": "Count", "tagType": "AtomicTag", "valueSource": "memory", "dataType": "Int4", "value": 0}]}], "o")
+
+
+@teardown
+def remove_tags():
+	system.tag.deleteTags([BASE])
+
+
+@test
+def test_integration_counter_increments():
+	core.mes.lots.bump(BASE + "/Count")
+	assert_equal(1, system.tag.readBlocking([BASE + "/Count"])[0].value)
+```
+
+- Name tag tests `test_integration_*`, so **Run unit only** skips them.
+- `testing.helpers.write_dataset_tag` and `clear_dataset_tag` write real DataSets to a tag.
+- Tags are gateway-wide. Only one run per project at a time is allowed, but two projects can still
+  collide on the same tag paths. Give each project its own test folder.
+- Check tag configuration, such as UDT definitions or alarm settings, with
+  `system.tag.getConfiguration`.
+
 ## Designer Tests Panel
 
-Open it from the Git toolbar (**Tests**). It docks at the bottom of the Designer.
+The screenshots below come from the automated panel test (`TestsPanelE2ETest`), so they use the
+default Java look rather than the Designer's theme. Each CI run uploads fresh copies as the
+`tests-panel-screenshots` artifact. Copy them to `docs/img/testing/` when the panel changes.
 
-- **Tree:** the test modules discovered in the project. Tick **Include inherited tests** to add
-  test modules from parent projects.
-- **Run selected / Run all / Run unit only / Cancel:** a run starts on the gateway and the panel
-  polls it every second. Module marks update as modules finish.
-- **Results:** test, status, duration and message. Select a row to see its traceback.
-  Double-click a row to open the test module in the script editor. If the project browser has no
-  node for it, the module path is copied to the clipboard instead.
-- **New test file:** asks for a package and creates `<package>/__tests__` from a template. Save the
-  project before running it.
-- **Export:** the last result as JSON, or JUnit XML.
+### Open the Panel
 
-Tests run the **saved** project. With unsaved changes the panel warns and runs the saved version.
+Click **Tests** on the Git toolbar. The panel docks at the bottom of the Designer. Clicking **Tests**
+again brings it back and refreshes it. Drag, float or close it like any other Designer panel.
 
-`TestsPanelE2ETest` drives the panel headless against a fake gateway: discover, run, progress,
-cancel, back-to-back runs, the safety gate, new test file, and open-or-copy. It writes a screenshot of
-each state to `git-designer/target/tests-panel-screenshots/`. CI uploads them as the
-`tests-panel-screenshots` artifact. Docking and the project browser need a real Designer and are not
-covered.
+### The Test List
+
+![The Tests panel after discovery](./img/testing/01-discovered.png)
+
+The left side lists the project's test modules, grouped by package. Each module shows the result of
+its last run:
+
+| Mark | Meaning |
+|---|---|
+| ○ | Not run yet |
+| ✔ (green) | Every test passed |
+| ✖ (red) | A test failed |
+| ⚠ (red) | A test raised an error |
+| – (grey) | Every test was skipped |
+
+Tick **Include inherited tests** to add the test modules of parent projects. Click **Refresh** after
+you save a new test module.
+
+### Run Tests
+
+- **Run all** runs every module in the list.
+- **Run selected** runs the selected module. Select a package folder to run every module under it.
+- **Run unit only** skips modules named `*_e2e` or containing `.e2e.`, and reports
+  `test_integration_*` functions as skipped. Use it for a quick run that touches no tags or other
+  gateway state.
+
+Tests run the **saved** project. With unsaved changes the panel shows "Tests run the saved project.
+You have unsaved changes." and runs the saved version. Save first.
+
+![A run in progress](./img/testing/02-running.png)
+
+While a run is in progress:
+
+- The run buttons are disabled and **Cancel** is enabled.
+- The panel checks the gateway every second. Marks and rows appear as each module finishes, and
+  the bottom line shows "Running: N modules done" with the totals so far.
+- **Cancel** stops the run after the current module finishes. The bottom line then starts with
+  "Cancelled." and shows the results so far.
+
+One run per project at a time. If another Designer or `ign` is already running this project's
+tests, the panel shows "a test run is already in progress for project '...'". A run that takes
+longer than 30 minutes ends as "Timed out."
+
+### Read the Results
+
+![A finished run with a failing test](./img/testing/03-finished-with-failure.png)
+
+- The table lists every test: module, test, status, duration and message.
+- Select a row to see its traceback below the table.
+- Double-click a row, or a module in the list, to open that module in the script editor. If the
+  project browser has no node for it, the module path is copied to the clipboard instead.
+- The bottom line has the totals, for example "2 passed, 1 failed, 0 skipped, 0 errors in 9 ms".
+
+If the runner itself fails, for example when a test module cannot be imported, the message line
+under the toolbar shows the error, the traceback area shows the stack, and the bottom line reads
+"Run failed."
+
+### When Runs Are Refused
+
+![Runs refused on a production gateway](./img/testing/04-runs-refused.png)
+
+On a production gateway or project the run buttons are disabled and the message line gives the
+reason. The test list still loads. See [Safety Gate](#safety-gate) to allow runs.
+
+### Create a Test File
+
+![A project with no tests yet](./img/testing/05-empty-project.png)
+
+A project with no tests shows "No tests in this project yet." Click **New test file** (here or on
+the toolbar) and enter a package, for example `core.mes`. The panel creates `core/mes/__tests__`
+with one starter test. Save the project, click **Refresh**, then run it. Package names must be
+dotted Python identifiers.
+
+### Export Results
+
+After a run finishes, click **Export**, choose **JSON** or **JUnit XML**, and pick a file. JUnit XML
+works with CI test reporters.
 
 ## HTTP Routes
 
