@@ -58,7 +58,9 @@ def test_integration_counter_increments():
 	assert_equal(1, system.tag.readBlocking([BASE + "/Count"])[0].value)
 ```
 
-- Name tag tests `test_integration_*`, so **Run unit only** skips them.
+- Put tag tests in an `_e2e` package, for example `core/lots_e2e/__tests__`. **Run unit only**
+  then skips the whole module, including `@setup` and `@teardown`. Naming a function
+  `test_integration_*` skips only that function: the module's setup and teardown still run.
 - `testing.helpers.write_dataset_tag` and `clear_dataset_tag` write real DataSets to a tag.
 - Tags are gateway-wide. Only one run per project at a time is allowed, but two projects can still
   collide on the same tag paths. Give each project its own test folder.
@@ -103,9 +105,10 @@ you save a new test module.
 
 - **Run all** runs every module in the list.
 - **Run selected** runs the selected module. Select a package folder to run every module under it.
-- **Run unit only** skips modules named `*_e2e` or containing `.e2e.`, and reports
-  `test_integration_*` functions as skipped. Use it for a quick run that touches no tags or other
-  gateway state.
+- **Run unit only** skips modules whose package ends in `_e2e` or has an `e2e` segment, and
+  reports `test_integration_*` functions as skipped. A skipped function's module still runs its
+  `@setup` and `@teardown`. To keep a unit run from touching tags or other gateway state, put such
+  tests in an `_e2e` package: unit mode then skips the whole module, hooks included.
 
 Tests run the **saved** project. With unsaved changes the panel shows "Tests run the saved project.
 You have unsaved changes." and runs the saved version. Save first.

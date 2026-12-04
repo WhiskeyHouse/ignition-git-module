@@ -54,7 +54,8 @@ public class TestsPanelE2ETest {
 
     @After
     public void tearDown() throws Exception {
-        // Let any run still polling finish, so its timer stops.
+        // Let any run still polling finish, so its timer stops; ids with no status end too.
+        gateway.closed = true;
         gateway.status.replaceAll((id, s) -> finished("COMPLETED", true));
     }
 
@@ -348,6 +349,7 @@ public class TestsPanelE2ETest {
         awaitText("summary", s -> s.startsWith("2 passed"));
 
         gateway.startGate = new CountDownLatch(1);
+        gateway.status.put("run-2", finished("COMPLETED", true));
         click("Run all");
         click("Export");
         assertEquals("Run tests first; there are no results to export.", onEdt(() -> textOf("message")));
@@ -643,6 +645,8 @@ public class TestsPanelE2ETest {
         volatile CountDownLatch startGate;
         /** When set, status queries fail with it. */
         volatile Exception statusFailure;
+        /** Set after a test: every run reports finished, so no panel keeps polling. */
+        volatile boolean closed;
 
         FakeGateway() {
             info.setRunsAllowed(true);
@@ -684,6 +688,9 @@ public class TestsPanelE2ETest {
                                 starts.add(args[5] + "|" + args[2] + "|" + args[3]);
                                 return "run-" + starts.size();
                             case "getTestRunStatus":
+                                if (closed) {
+                                    return finished("COMPLETED", true);
+                                }
                                 if (statusFailure != null) {
                                     throw statusFailure;
                                 }
