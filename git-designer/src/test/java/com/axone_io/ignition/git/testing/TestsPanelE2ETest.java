@@ -226,6 +226,38 @@ public class TestsPanelE2ETest {
     }
 
     @Test
+    public void helpOpensTheTestingDocs() throws Exception {
+        open();
+        host.openResult = true;
+        click("Help");
+        assertEquals(List.of("https://whiskeyhouse.github.io/ignition-git-module/docs/testing/"), host.urls);
+        assertTrue(host.copied.isEmpty());
+    }
+
+    @Test
+    public void helpWithoutABrowserCopiesTheDocsLink() throws Exception {
+        open();
+        click("Help");
+        String url = "https://whiskeyhouse.github.io/ignition-git-module/docs/testing/";
+        assertEquals(List.of(url), host.copied);
+        assertEquals("Could not open a browser. The docs link is on the clipboard: " + url,
+                onEdt(() -> textOf("message")));
+    }
+
+    @Test
+    public void emptyProjectLinksToTheDocs() throws Exception {
+        gateway.discovery.setModules(List.of());
+        open();
+        host.openResult = true;
+        onEdt(() -> {
+            ((JButton) find(panel, c -> c instanceof JButton && "How to write tests".equals(((JButton) c).getText())
+                    && SwingUtilities.isDescendingFrom(c, named("empty")))).doClick();
+            return null;
+        });
+        assertEquals(List.of("https://whiskeyhouse.github.io/ignition-git-module/docs/testing/"), host.urls);
+    }
+
+    @Test
     public void gatewayErrorsShowTheRootCause() throws Exception {
         gateway.discoverFailure = new Exception("RPC failed", new IllegalStateException("gateway down"));
         open();
@@ -496,6 +528,7 @@ public class TestsPanelE2ETest {
         final List<String> created = new ArrayList<>();
         final List<String> opened = new ArrayList<>();
         final List<String> copied = new ArrayList<>();
+        final List<String> urls = new ArrayList<>();
 
         @Override
         public boolean hasUnsavedChanges() {
@@ -516,6 +549,14 @@ public class TestsPanelE2ETest {
         public boolean openModule(String module) {
             if (openResult) {
                 opened.add(module);
+            }
+            return openResult;
+        }
+
+        @Override
+        public boolean openUrl(String url) {
+            if (openResult) {
+                urls.add(url);
             }
             return openResult;
         }

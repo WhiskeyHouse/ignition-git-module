@@ -20,5 +20,8 @@ public interface TestsPanelHost {
     /** Opens a test module in the script editor; false when it cannot be found. */
     boolean openModule(String module);
 
+    /** Opens a web page in the user's browser; false when no browser can be opened. */
+    boolean openUrl(String url);
+
     void copyToClipboard(String text);
 }

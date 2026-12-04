@@ -35,6 +35,7 @@ import java.util.function.Supplier;
 public class TestsPanel extends JPanel {
     private static final Logger logger = LoggerFactory.getLogger(TestsPanel.class);
     public static final String FRAME_KEY = "git-tests";
+    static final String DOCS_URL = "https://whiskeyhouse.github.io/ignition-git-module/docs/testing/";
 
     private final TestsPanelHost host;
     private final Supplier<GitScriptInterface> rpc;
@@ -54,6 +55,7 @@ public class TestsPanel extends JPanel {
     private final JButton refresh = new JButton("Refresh");
     private final JButton newFile = new JButton("New test file");
     private final JButton export = new JButton("Export");
+    private final JButton help = new JButton("Help");
     private final JPanel emptyState = new JPanel(new FlowLayout(FlowLayout.LEFT));
     private final JPanel treeHolder = new JPanel(new CardLayout());
 
@@ -92,6 +94,8 @@ public class TestsPanel extends JPanel {
         }
         bar.addSeparator();
         bar.add(includeInherited);
+        bar.add(Box.createHorizontalGlue());
+        bar.add(help);
 
         JPanel north = new JPanel(new BorderLayout());
         north.add(bar, BorderLayout.NORTH);
@@ -106,6 +110,9 @@ public class TestsPanel extends JPanel {
         emptyNew.addActionListener(e -> newTestFile());
         emptyState.add(new JLabel("No tests in this project yet."));
         emptyState.add(emptyNew);
+        JButton emptyHelp = new JButton("How to write tests");
+        emptyHelp.addActionListener(e -> openDocs());
+        emptyState.add(emptyHelp);
         treeHolder.add(new JScrollPane(tree), "tree");
         treeHolder.add(emptyState, "empty");
 
@@ -134,6 +141,7 @@ public class TestsPanel extends JPanel {
         includeInherited.addActionListener(e -> refresh());
         newFile.addActionListener(e -> newTestFile());
         export.addActionListener(e -> exportResults());
+        help.addActionListener(e -> openDocs());
         table.getSelectionModel().addListSelectionListener(e -> {
             int row = table.getSelectedRow();
             traceback.setText(row < 0 ? "" : nullToEmpty(tableModel.rows.get(row).traceback()));
@@ -372,6 +380,13 @@ public class TestsPanel extends JPanel {
             showMessage("Exported to " + chooser.getSelectedFile());
         } catch (Exception e) {
             showMessage("Export failed: " + rootMessage(e));
+        }
+    }
+
+    private void openDocs() {
+        if (!host.openUrl(DOCS_URL)) {
+            host.copyToClipboard(DOCS_URL);
+            showMessage("Could not open a browser. The docs link is on the clipboard: " + DOCS_URL);
         }
     }
 

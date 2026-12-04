@@ -76,6 +76,9 @@ default Java look rather than the Designer's theme. Each CI run uploads fresh co
 Click **Tests** on the Git toolbar. The panel docks at the bottom of the Designer. Clicking **Tests**
 again brings it back and refreshes it. Drag, float or close it like any other Designer panel.
 
+**Help**, at the right of the panel's toolbar, opens this page in your browser. Without a browser,
+the link is copied to the clipboard.
+
 ### The Test List
 
 ![The Tests panel after discovery](./img/testing/01-discovered.png)
@@ -144,8 +147,8 @@ reason. The test list still loads. See [Safety Gate](#safety-gate) to allow runs
 
 ![A project with no tests yet](./img/testing/05-empty-project.png)
 
-A project with no tests shows "No tests in this project yet." Click **New test file** (here or on
-the toolbar) and enter a package, for example `core.mes`. The panel creates `core/mes/__tests__`
+A project with no tests shows "No tests in this project yet." with a **How to write tests** link to
+this page. Click **New test file** (here or on the toolbar) and enter a package, for example `core.mes`. The panel creates `core/mes/__tests__`
 with one starter test. Save the project, click **Refresh**, then run it. Package names must be
 dotted Python identifiers.
 

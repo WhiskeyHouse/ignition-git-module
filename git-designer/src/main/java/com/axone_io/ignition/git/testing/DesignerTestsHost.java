@@ -4,8 +4,10 @@ import com.inductiveautomation.ignition.designer.model.DesignerContext;
 
 import javax.swing.JOptionPane;
 import java.awt.Component;
+import java.awt.Desktop;
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 
 /** The Tests panel's host inside a running Designer. */
@@ -36,6 +38,19 @@ public final class DesignerTestsHost implements TestsPanelHost {
     @Override
     public boolean openModule(String module) {
         return ScriptOpener.open(context, module);
+    }
+
+    @Override
+    public boolean openUrl(String url) {
+        try {
+            if (!Desktop.isDesktopSupported() || !Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
+                return false;
+            }
+            Desktop.getDesktop().browse(new URI(url));
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     @Override
