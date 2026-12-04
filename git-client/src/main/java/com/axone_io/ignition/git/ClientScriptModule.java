@@ -2,6 +2,9 @@ package com.axone_io.ignition.git;
 
 import com.axone_io.ignition.git.dto.HotfixResult;
 import com.axone_io.ignition.git.dto.ProductionModeConfig;
+import com.axone_io.ignition.git.dto.TestDiscovery;
+import com.axone_io.ignition.git.dto.TestRunStatus;
+import com.axone_io.ignition.git.dto.TestingInfo;
 
 import java.util.List;
 
@@ -194,5 +197,31 @@ public class ClientScriptModule extends AbstractScriptModule {
     @Override
     protected String diagnoseTagGroupsImpl() throws Exception {
         return rpc.diagnoseTagGroups();
+    }
+
+    @Override
+    protected TestingInfo getTestingInfoImpl(String projectName) throws Exception {
+        return rpc.getTestingInfo(projectName);
+    }
+
+    @Override
+    protected TestDiscovery discoverTestsImpl(String projectName, boolean includeInherited) throws Exception {
+        return rpc.discoverTests(projectName, includeInherited);
+    }
+
+    @Override
+    protected String startTestRunImpl(String projectName, boolean includeInherited, String packagePrefix,
+                                      String module, String test, String mode) throws Exception {
+        return rpc.startTestRun(projectName, includeInherited, packagePrefix, module, test, mode);
+    }
+
+    @Override
+    protected TestRunStatus getTestRunStatusImpl(String runId) throws Exception {
+        return rpc.getTestRunStatus(runId);
+    }
+
+    @Override
+    protected boolean cancelTestRunImpl(String runId) throws Exception {
+        return rpc.cancelTestRun(runId);
     }
 }
