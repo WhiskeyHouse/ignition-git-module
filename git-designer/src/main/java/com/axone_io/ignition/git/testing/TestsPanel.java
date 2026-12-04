@@ -64,7 +64,7 @@ public class TestsPanel extends JPanel {
     private final Timer poll = new Timer(1000, e -> pollStatus());
     private boolean runsAllowed;
     private String refusalReason;
-    private String runId;
+    private final RunPoll run = new RunPoll();
     private TestRunStatus last;
 
     public TestsPanel(DesignerContext context, Supplier<GitScriptInterface> rpc, String projectName) {
@@ -175,7 +175,7 @@ public class TestsPanel extends JPanel {
             }
             ((CardLayout) treeHolder.getLayout()).show(treeHolder,
                     discovery.getModules().isEmpty() ? "empty" : "tree");
-            setRunning(runId != null);
+            setRunning(run.current() != null);
             showMessage(frameworkNotice(info, discovery));
         });
     }
@@ -227,19 +227,26 @@ public class TestsPanel extends JPanel {
         summary.setText("Running...");
         setRunning(true);
         background(() -> rpc.get().startTestRun(projectName, inherited, packagePrefix, module, null, mode), id -> {
-            runId = id;
+            run.begin(id);
             showMessage(warning == null ? " " : warning);
             poll.start();
         }, this::runEnded);
     }
 
     private void pollStatus() {
-        String id = runId;
-        if (id == null) {
+        if (run.current() == null) {
             poll.stop();
             return;
         }
+        // One request at a time, and a reply counts only for the run it was sent for.
+        String id = run.nextPoll();
+        if (id == null) {
+            return;
+        }
         background(() -> rpc.get().getTestRunStatus(id), status -> {
+            if (!run.accept(id)) {
+                return;
+            }
             last = status;
             for (JsonElement m : JsonParser.parseString(status.getPartialResultsJson()).getAsJsonArray()) {
                 String json = m.toString();
@@ -253,7 +260,7 @@ public class TestsPanel extends JPanel {
                 return;
             }
             poll.stop();
-            runId = null;
+            run.end();
             setRunning(false);
             if (status.getResultJson() != null) {
                 TestResultsModel result = TestResultsModel.parse(status.getResultJson());
@@ -267,6 +274,9 @@ public class TestsPanel extends JPanel {
                 traceback.setText(nullToEmpty(status.getTraceback()));
             }
         }, e -> {
+            if (!run.accept(id)) {
+                return;
+            }
             poll.stop();
             runEnded(e);
         });
@@ -288,14 +298,14 @@ public class TestsPanel extends JPanel {
     }
 
     private void runEnded(Exception e) {
-        runId = null;
+        run.end();
         setRunning(false);
         summary.setText(" ");
         showMessage(rootMessage(e));
     }
 
     private void cancelRun() {
-        String id = runId;
+        String id = run.current();
         if (id != null) {
             background(() -> rpc.get().cancelTestRun(id), ok -> showMessage("Cancelling after the current module..."));
         }
