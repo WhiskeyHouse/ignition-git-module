@@ -211,17 +211,10 @@ def _run_module(module_path, chain, test=None, mode="all"):
 	if test:
 		test_fns = [pair for pair in test_fns if pair[0] == test]
 		if not test_fns:
-			result["errors"] = 1
-			result["results"].append({
-				"name": test,
-				"status": "error",
-				"message": "No @test named %s in %s" % (test, module_path),
-				"traceback": None,
-				"duration_ms": 0,
-			})
-			result["duration_ms"] = int((time.time() - t0) * 1000)
-			_evict(module_path)
-			return result
+			# A selector naming no test is a request mistake (HTTP 400),
+			# never a red result.
+			_evict(module_path, mod)
+			raise ValueError("No @test named %s in %s" % (test, module_path))
 
 	# Run setup
 	if setup_fn is not None:
@@ -237,7 +230,7 @@ def _run_module(module_path, chain, test=None, mode="all"):
 				"duration_ms": 0,
 			})
 			result["duration_ms"] = int((time.time() - t0) * 1000)
-			_evict(module_path)
+			_evict(module_path, mod)
 			return result
 
 	# Run tests
@@ -278,14 +271,17 @@ def _run_module(module_path, chain, test=None, mode="all"):
 			result["errors"] += 1
 
 	result["duration_ms"] = int((time.time() - t0) * 1000)
-	_evict(module_path)
+	_evict(module_path, mod)
 	return result
 
 
-def _evict(module_path):
-	"""Drop a test module from sys.modules so the next run re-executes it."""
+def _evict(module_path, mod):
+	"""Drop a test module from sys.modules so the next run re-executes it.
+	Only THIS run's module: an overlapping run may have registered its
+	own module under the same dotted path since."""
 	import sys
-	sys.modules.pop(module_path, None)
+	if sys.modules.get(module_path) is mod:
+		del sys.modules[module_path]
 
 
 # ---------------------------------------------------------------------------
@@ -349,7 +345,8 @@ def _check_project_name(project):
 	only. Anything else (`..`, separators) could leave the projects
 	root, so it is refused rather than resolved."""
 	import re
-	if not project or not re.match(r"^[A-Za-z0-9_-]+$", project):
+	if (not isinstance(project, basestring) or not project
+			or not re.match(r"^[A-Za-z0-9_-]+$", project)):
 		raise ValueError("invalid project name: %r" % (project,))
 
 
@@ -494,6 +491,11 @@ def _walk_for_tests(directory, base_dir, modules, seen):
 # Import & Execution
 # ---------------------------------------------------------------------------
 
+# Attribute naming the script bases (the project chain) a filesystem-
+# loaded test module came from.
+_CHAIN_TAG = "__ign_testing_bases__"
+
+
 def _import_module(module_path, chain):
 	"""Import a dotted module path and return the module object.
 
@@ -511,41 +513,55 @@ def _import_module(module_path, chain):
 	Returns:
 		module object
 	"""
+	import sys
+	import types
 	parts = module_path.split(".")
+	# A dotted path names different code in different project chains
+	# (a child shadows its parent's same-path module), so a module this
+	# fallback loaded is reused only when THIS chain's bases loaded it -
+	# otherwise an overlapping run could execute another project's module.
+	bases = tuple(_script_bases(chain))
 	try:
 		mod = __import__(module_path)
 		# __import__ returns the top-level module; traverse to the leaf
 		for part in parts[1:]:
 			mod = getattr(mod, part)
-		return mod
-	except ImportError:
-		import sys
-		import types
-		if module_path in sys.modules:
-			return sys.modules[module_path]
-		rel_path = "/".join(parts)
-		for base_dir in _script_bases(chain):
-			code_file = File(File(base_dir, rel_path), "code.py")
-			if code_file.exists():
-				source = open(code_file.getAbsolutePath()).read()
-				module = types.ModuleType(module_path)
-				try:
-					exec(source, module.__dict__)
-				except _ANY_ERROR:
-					# Never cache a partial module (review round): a
-					# half-executed module in sys.modules would satisfy
-					# later runs WITHOUT executing its source.
-					sys.modules.pop(module_path, None)
-					raise
-				sys.modules[module_path] = module
-				# Attach to the parent package so `from pkg import mod`
-				# resolves for later imports too.
-				if len(parts) > 1:
-					parent = sys.modules.get(".".join(parts[:-1]))
-					if parent is not None:
-						setattr(parent, parts[-1], module)
-				return module
-		raise
+		# A native import can hand back a fallback-loaded module from
+		# sys.modules (its parent package is present); apply the same check.
+		tag = getattr(mod, _CHAIN_TAG, None)
+		if tag is None or tag == bases:
+			return mod
+		failure = ImportError("%s was loaded for another project chain" % module_path)
+	except ImportError as e:
+		failure = e
+	cached = sys.modules.get(module_path)
+	if cached is not None and getattr(cached, _CHAIN_TAG, None) == bases:
+		return cached
+	rel_path = "/".join(parts)
+	for base_dir in bases:
+		code_file = File(File(base_dir, rel_path), "code.py")
+		if code_file.exists():
+			source = open(code_file.getAbsolutePath()).read()
+			module = types.ModuleType(module_path)
+			setattr(module, _CHAIN_TAG, bases)
+			try:
+				exec(source, module.__dict__)
+			except _ANY_ERROR:
+				# Never cache a partial module (review round): a
+				# half-executed module in sys.modules would satisfy
+				# later runs WITHOUT executing its source.
+				if sys.modules.get(module_path) is module:
+					del sys.modules[module_path]
+				raise
+			sys.modules[module_path] = module
+			# Attach to the parent package so `from pkg import mod`
+			# resolves for later imports too.
+			if len(parts) > 1:
+				parent = sys.modules.get(".".join(parts[:-1]))
+				if parent is not None:
+					setattr(parent, parts[-1], module)
+			return module
+	raise failure
 
 
 def _run_single_test(name, func):

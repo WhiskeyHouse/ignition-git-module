@@ -1,6 +1,6 @@
 {
   "framework_version": "2.0.0",
-  "framework_hash": "f5b5bc74a1bf98eb8b725ce3170d12009608a8d869ef61afe01ba9c9e06ed89b",
+  "framework_hash": "24d77981f1f8db9e9991131cbf159baa8479de2c37aa0b18359979b2e4b3ee2e",
   "files": [
     "testing/runner/code.py",
     "testing/runner/resource.json",
