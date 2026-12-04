@@ -30,7 +30,7 @@ lands, against the interfaces below.
   `module, passed, failed, skipped, errors, duration_ms, results[]` → `name, status, message, traceback,
   duration_ms`). Only add keys.
 - New top-level key: `framework_version` (in run and discover answers).
-- Unit mode: skip modules whose dotted path ends with `_e2e` or contains `.e2e.`; report functions named
+- Unit mode: skip modules where any dotted path component (before the trailing `__tests__`) equals `e2e` or ends with `_e2e`; report functions named
   `test_integration_*` as `skipped` with message `"integration test skipped in unit mode"`.
 - Scope: by project folder name. Own tests only unless `include_inherited` is true (then walk `project.json`
   `"parent"` chain; child module shadows a same-path parent module).

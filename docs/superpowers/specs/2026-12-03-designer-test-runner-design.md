@@ -73,13 +73,13 @@ At the same time, remove the divergent copies of the test framework. Today there
 - Publish the framework as a release artifact (`ign-testing-framework-<version>.zip`, framework files only, no
   WebDev routes) alongside CLI releases.
 - Runner changes (made once, in ignition-cli):
-  - `run(project=None, include_inherited=False, package=None, module=None, test=None, mode="all"|"unit",
-    exclude=None)` single entry point. `project` scopes discovery to that project's own tests; with
+  - `run(project, include_inherited=False, package=None, module=None, test=None, mode="all"|"unit",
+    exclude=None)` single entry point. `project` is required and scopes discovery to that project's own tests; with
     `include_inherited=True` it adds the inheritance chain. `test` runs one function (with module
-    setup/teardown). `mode="unit"` skips `*_e2e` / `.e2e.` modules and reports `test_integration_*` functions as
+    setup/teardown). `mode="unit"` skips modules where any dotted path component (before the trailing `__tests__`) equals `e2e` or ends with `_e2e` and reports `test_integration_*` functions as
     skipped (superset of today's WHK runner and CI script). `exclude` is a list of module paths or prefixes
     (CI keeps excluding `general.simulation.cook.cooklog_setup.__tests__`).
-  - `discover(project=None)` returns module list only and never executes tests.
+  - `discover(project, include_inherited=False)` returns the sorted module list only and never executes tests.
   - Optional per-module progress callback, so the module can stream progress.
   - Output is the existing JSON tree (`passed/failed/skipped/errors/total/duration_ms/modules[].results[]`) plus
     `framework_version`. No field is removed or renamed.
@@ -103,8 +103,9 @@ At the same time, remove the divergent copies of the test framework. Today there
 
 - RPC methods on `GitScriptInterface` (no overloads), implemented in `GatewayScriptModule`, delegated in
   `ClientScriptModule`, wrapped in `AbstractScriptModule`:
-  - `discoverTests(String projectName)` → list of `TestModuleInfo`.
-  - `startTestRun(String projectName, String package, String module, String test, String mode)` → run id.
+  - `discoverTests(String projectName, boolean includeInherited)` → `TestDiscovery`.
+  - `startTestRun(String projectName, boolean includeInherited, String packagePrefix, String module, String test,
+    String mode)` → run id.
   - `getTestRunStatus(String runId)` → `TestRunStatus` (state, modules done/total, partial results JSON).
   - `cancelTestRun(String runId)` → stops after the current module.
 - Runs are async on a gateway executor, one run per project at a time.
@@ -115,9 +116,15 @@ At the same time, remove the divergent copies of the test framework. Today there
     `test`, `mode`) and the same JSON response and 200/207/500 status semantics.
   - Auth: the 8.3 gateway API-key / security-zone mechanism the CLI already uses for its other gateway calls,
     with a write-level zone (`ZONE_WRITE`) for `run`. Not the WebDev `X-Ignition-API-Token`.
+  - CSRF: `run` accepts only `Content-Type: application/json`, and refuses anything else with 415. A cross-site
+    page cannot send that type with a browser session without a CORS preflight, which the gateway does not
+    grant, so token clients need no CSRF token and a session cannot be used from another site.
 - **Safety gate (one gate, applied to RPC and HTTP alike).** Running tests is refused when production mode is on,
   or when the gateway DeploymentMode is set and not `development`, unless `git.yaml` has
   `testing_allowInProduction: true`. Discovery is always allowed. This replaces WHK's `runTests` dev-only check.
+  The gate lives in the module, so it covers the module's RPC and HTTP routes only. The WebDev engine
+  (`--engine webdev`) runs in a WebDev project the user deploys, outside the module, and is not gated by it.
+  Do not deploy the WebDev testing routes to a production gateway.
 
 ### D4. Designer Tests panel
 
