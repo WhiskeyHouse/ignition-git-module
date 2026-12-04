@@ -1,0 +1,604 @@
+"""
+Test runner: discovers and executes @test-decorated functions.
+
+Location: testing.runner
+
+Usage (Script Console, WebDev route, Git module):
+	print testing.runner.discover("MyProject")
+	print testing.runner.run("MyProject")
+	print testing.runner.run("MyProject", module="core.mes.changeover.__tests__")
+	print testing.runner.run("MyProject", mode="unit", include_inherited=True)
+"""
+
+import time
+import traceback
+
+from java.io import File
+
+
+# ---------------------------------------------------------------------------
+# Configuration - PROJECT_NAME is only the FALLBACK for the runtime
+# data-directory probe; ign's deploy substitutes the deploy project.
+# ---------------------------------------------------------------------------
+
+PROJECT_NAME = "__IGN_CLI_PROJECT__"
+
+# The framework's version. Bump on any behaviour change; ign and the
+# Git module report it so mismatched copies are visible.
+FRAMEWORK_VERSION = "2.0.0"
+
+
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
+
+MODES = ("all", "unit")
+UNIT_SKIP_MESSAGE = "integration test skipped in unit mode"
+
+
+def run(project, include_inherited=False, package=None, module=None,
+        test=None, mode="all", exclude=None, on_module_done=None):
+	"""Discover and run tests for a project. The single entry point.
+
+	Args:
+		project: Project folder name (required).
+		include_inherited: Also run the project's ancestors' tests.
+		package: Dotted prefix; run only modules under it.
+		module: Run exactly this dotted module (exclusive with package).
+		test: Run one test function in `module` (requires module).
+		mode: "all", or "unit" (skips *_e2e / .e2e. modules and reports
+		      test_integration_* functions as skipped).
+		exclude: Dotted prefixes of modules to leave out.
+		on_module_done: Called with each module's result dict.
+
+	Returns:
+		dict: {passed, failed, skipped, errors, total, duration_ms,
+		       framework_version, modules: [...]}
+
+	Raises:
+		ValueError: on an invalid combination of arguments.
+	"""
+	for name, value in (("package", package), ("module", module), ("test", test)):
+		if value is not None and not isinstance(value, basestring):
+			raise ValueError("%s must be a string" % name)
+	if isinstance(exclude, basestring):
+		exclude = [exclude]
+	if exclude is not None and not (
+			isinstance(exclude, (list, tuple))
+			and all(isinstance(p, basestring) for p in exclude)):
+		raise ValueError("exclude must be a string or a list of strings")
+	if module and package:
+		raise ValueError("module and package are mutually exclusive")
+	if test and not module:
+		raise ValueError("test requires module")
+	if mode not in MODES:
+		raise ValueError("mode must be one of %s" % ", ".join(MODES))
+
+	chain = _project_chain(project, include_inherited)
+
+	modules = discover(project, include_inherited)
+	if module:
+		# Only a discovered test module may run: anything else would
+		# import (execute) an arbitrary project module.
+		if module not in modules:
+			raise ValueError("not a test module in scope: %s" % module)
+		modules = [module]
+	else:
+		if package:
+			modules = [m for m in modules if m.startswith(package)]
+	if mode == "unit":
+		modules = [m for m in modules if not _is_e2e_module(m)]
+	for prefix in (exclude or []):
+		modules = [m for m in modules if not m.startswith(prefix)]
+	if (module or package) and not modules:
+		# An explicit selection that ends up empty is a mistake, never
+		# a green run of zero tests.
+		raise ValueError(
+			"no test modules left for %s after mode/exclude filtering"
+			% (module or "package " + package))
+
+	all_results = []
+	t0 = time.time()
+	for module_path in sorted(modules):
+		module_result = _run_module(module_path, chain, test, mode)
+		all_results.append(module_result)
+		if on_module_done is not None:
+			on_module_done(module_result)
+
+	passed = sum(m["passed"] for m in all_results)
+	failed = sum(m["failed"] for m in all_results)
+	skipped = sum(m["skipped"] for m in all_results)
+	errors = sum(m["errors"] for m in all_results)
+
+	return {
+		"passed": passed,
+		"failed": failed,
+		"skipped": skipped,
+		"errors": errors,
+		"total": passed + failed + skipped + errors,
+		"duration_ms": int((time.time() - t0) * 1000),
+		"framework_version": FRAMEWORK_VERSION,
+		"modules": all_results,
+	}
+
+
+def _is_e2e_module(module_path):
+	without_tests = module_path.rsplit(".", 1)[0]
+	return without_tests.endswith("_e2e") or ".e2e." in module_path + "."
+
+
+def _run_module(module_path, chain, test=None, mode="all"):
+	"""Import a test module and run its @test functions (or just `test`).
+
+	The module is evicted from sys.modules afterwards, so the next run
+	executes freshly saved code.
+
+	Args:
+		module_path: Dotted module path (e.g. "core.mes.changeover.__tests__")
+		chain: Project chain the module resolves against.
+		test: Optional single test function name.
+		mode: "all" or "unit".
+
+	Returns:
+		dict: {module, passed, failed, skipped, errors, duration_ms, results: [...]}
+	"""
+	result = {
+		"module": module_path,
+		"passed": 0,
+		"failed": 0,
+		"skipped": 0,
+		"errors": 0,
+		"duration_ms": 0,
+		"results": [],
+	}
+
+	t0 = time.time()
+
+	# Import the module
+	try:
+		mod = _import_module(module_path, chain)
+	except Exception as e:
+		result["errors"] = 1
+		result["results"].append({
+			"name": "(module import)",
+			"status": "error",
+			"message": "Failed to import %s: %s" % (module_path, str(e)),
+			"traceback": traceback.format_exc(),
+			"duration_ms": 0,
+		})
+		result["duration_ms"] = int((time.time() - t0) * 1000)
+		return result
+
+	# Find setup/teardown and test functions
+	setup_fn = None
+	teardown_fn = None
+	test_fns = []
+
+	for name in dir(mod):
+		obj = getattr(mod, name)
+		if not callable(obj):
+			continue
+		if getattr(obj, "_is_setup", False):
+			setup_fn = obj
+		elif getattr(obj, "_is_teardown", False):
+			teardown_fn = obj
+		elif getattr(obj, "_is_test", False):
+			test_fns.append((name, obj))
+
+	# Sort tests by name for deterministic ordering
+	test_fns.sort(key=lambda pair: pair[0])
+
+	if test:
+		test_fns = [pair for pair in test_fns if pair[0] == test]
+		if not test_fns:
+			result["errors"] = 1
+			result["results"].append({
+				"name": test,
+				"status": "error",
+				"message": "No @test named %s in %s" % (test, module_path),
+				"traceback": None,
+				"duration_ms": 0,
+			})
+			result["duration_ms"] = int((time.time() - t0) * 1000)
+			_evict(module_path)
+			return result
+
+	# Run setup
+	if setup_fn is not None:
+		try:
+			setup_fn()
+		except Exception as e:
+			result["errors"] = 1
+			result["results"].append({
+				"name": "(setup)",
+				"status": "error",
+				"message": "Setup failed: %s" % str(e),
+				"traceback": traceback.format_exc(),
+				"duration_ms": 0,
+			})
+			result["duration_ms"] = int((time.time() - t0) * 1000)
+			_evict(module_path)
+			return result
+
+	# Run tests
+	for name, func in test_fns:
+		if mode == "unit" and name.startswith("test_integration_"):
+			test_result = {
+				"name": name,
+				"status": "skipped",
+				"message": UNIT_SKIP_MESSAGE,
+				"traceback": None,
+				"duration_ms": 0,
+			}
+		else:
+			test_result = _run_single_test(name, func)
+		result["results"].append(test_result)
+		status = test_result["status"]
+		if status == "passed":
+			result["passed"] += 1
+		elif status == "failed":
+			result["failed"] += 1
+		elif status == "skipped":
+			result["skipped"] += 1
+		elif status == "error":
+			result["errors"] += 1
+
+	# Run teardown
+	if teardown_fn is not None:
+		try:
+			teardown_fn()
+		except Exception as e:
+			result["results"].append({
+				"name": "(teardown)",
+				"status": "error",
+				"message": "Teardown failed: %s" % str(e),
+				"traceback": traceback.format_exc(),
+				"duration_ms": 0,
+			})
+			result["errors"] += 1
+
+	result["duration_ms"] = int((time.time() - t0) * 1000)
+	_evict(module_path)
+	return result
+
+
+def _evict(module_path):
+	"""Drop a test module from sys.modules so the next run re-executes it."""
+	import sys
+	sys.modules.pop(module_path, None)
+
+
+# ---------------------------------------------------------------------------
+# Discovery
+# ---------------------------------------------------------------------------
+
+def _data_dirs():
+	"""Candidate gateway DATA directories, best first (shared ladder
+	with the testing/run route's loader - duplicated per the
+	self-contained convention).
+
+	8.1 exposed the data dir as the [System]Gateway/SystemProperties/
+	DataDirectory tag - on live 8.3.6 that path is Bad_NotFound (the
+	System tag tree was reorganized), so the ladder continues: the
+	process CWD (the install root on stock installs and the docker
+	image - data/ sits under it), the CWD itself when it IS the data
+	dir (projects/ directly beneath), then stock defaults.
+	"""
+	dirs = []
+
+	# Explicit override (the off-gateway harness; also usable on an
+	# unusual install layout).
+	from java.lang import System as JavaSystem
+	override = JavaSystem.getenv("IGN_TESTING_DATA_DIR")
+	if override:
+		dirs.append(str(override))
+
+	try:
+		qv = system.tag.readBlocking(
+			["[System]Gateway/SystemProperties/DataDirectory"])[0]
+		if qv.quality.isGood() and qv.value:
+			dirs.append(str(qv.value))
+	except Exception:
+		pass
+
+	cwd_data = File(".", "data")
+	if cwd_data.isDirectory():
+		dirs.append(cwd_data.getAbsolutePath())
+
+	if File(".", "projects").isDirectory():
+		dirs.append(File(".").getAbsolutePath())
+
+	dirs.append("/usr/local/bin/ignition/data")
+	dirs.append("C:/Program Files/Inductive Automation/Ignition/data")
+
+	return dirs
+
+
+def _projects_roots():
+	"""Every existing `<data>/projects` directory, best data dir first."""
+	roots = []
+	for data_dir in _data_dirs():
+		root = File(data_dir, "projects")
+		if root.isDirectory():
+			roots.append(root)
+	return roots
+
+
+def _check_project_name(project):
+	"""A project is named by its folder: letters, digits, `_` and `-`
+	only. Anything else (`..`, separators) could leave the projects
+	root, so it is refused rather than resolved."""
+	import re
+	if not project or not re.match(r"^[A-Za-z0-9_-]+$", project):
+		raise ValueError("invalid project name: %r" % (project,))
+
+
+def _project_dir(project):
+	"""The on-disk folder of a project (by folder name), or None."""
+	_check_project_name(project)
+	for root in _projects_roots():
+		candidate = File(root, project)
+		if candidate.isDirectory():
+			return candidate
+	return None
+
+
+def _project_parent(project_dir):
+	"""The `parent` named in a project's project.json, or None."""
+	import json
+	descriptor = File(project_dir, "project.json")
+	if not descriptor.isFile():
+		return None
+	try:
+		handle = open(descriptor.getAbsolutePath())
+		try:
+			parent = json.load(handle).get("parent")
+		finally:
+			handle.close()
+	except Exception:
+		return None
+	return parent or None
+
+
+def _project_chain(project, include_inherited=False):
+	"""The projects whose tests are in scope, nearest first.
+
+	The project itself, then (with include_inherited) its ancestors via
+	project.json `parent`. Stops at a parent that is not on disk and at
+	a cycle, so a hand-edited project.json can never hang discovery.
+
+	Returns:
+		list[str]: Project folder names.
+	"""
+	if not project:
+		raise ValueError("project is required")
+	_check_project_name(project)
+	chain = [project]
+	if not include_inherited:
+		return chain
+	current = project
+	while True:
+		project_dir = _project_dir(current)
+		if project_dir is None:
+			break
+		parent = _project_parent(project_dir)
+		try:
+			_check_project_name(parent)
+		except ValueError:
+			break  # a malformed parent ends the chain
+		if not parent or parent in chain or _project_dir(parent) is None:
+			break
+		chain.append(parent)
+		current = parent
+	return chain
+
+
+def _script_bases(chain):
+	"""Script-python base directories for the given projects, in chain
+	order (8.3 resources container when present, 8.1 bare collection
+	otherwise). Dotted module paths are relative to THESE.
+
+	Returns:
+		list[str]: Absolute script-python base paths.
+	"""
+	bases = []
+	for project in chain:
+		project_dir = _project_dir(project)
+		if project_dir is None:
+			continue
+		script_path = File(project_dir, "ignition/script-python")
+		if not script_path.exists():
+			continue
+		# 8.1 layout: modules sit DIRECTLY under script-python.
+		# 8.3 layout: modules sit under the script-python/resources
+		# container (live-verified 8.3.6).
+		resources_path = File(script_path, "resources")
+		base = resources_path if resources_path.exists() else script_path
+		bases.append(base.getAbsolutePath())
+	return bases
+
+
+def discover(project, include_inherited=False):
+	"""List the test modules in scope for a project. Never runs a test.
+
+	Args:
+		project: Project folder name (required).
+		include_inherited: Also include the project's ancestors' tests.
+		                   A child module shadows a same-path ancestor one.
+
+	Returns:
+		list[str]: Sorted dotted module paths.
+	"""
+	modules = []
+	seen = set()
+	for base_dir in _script_bases(_project_chain(project, include_inherited)):
+		_walk_for_tests(File(base_dir), base_dir, modules, seen)
+	return sorted(modules)
+
+
+def _walk_for_tests(directory, base_dir, modules, seen):
+	"""Recursively walk directory to find __tests__/code.py files.
+
+	Args:
+		directory: java.io.File directory to search
+		base_dir: Root script-python path for computing module names
+		modules: List to append discovered module paths to
+		seen: Set of already-seen module paths (avoids duplicates)
+	"""
+	children = directory.listFiles()
+	if children is None:
+		return
+
+	for child in children:
+		if not child.isDirectory():
+			continue
+
+		name = child.getName()
+
+		# Check if this is a test directory
+		if name in ("__tests__", "__TESTS__"):
+			code_file = File(child, "code.py")
+			if code_file.exists():
+				# Convert filesystem path to dotted module path
+				rel_path = child.getAbsolutePath()[len(base_dir) + 1:]
+				module_path = rel_path.replace("/", ".").replace("\\", ".")
+				if module_path not in seen:
+					seen.add(module_path)
+					modules.append(module_path)
+		else:
+			# Recurse into subdirectories
+			_walk_for_tests(child, base_dir, modules, seen)
+
+
+# ---------------------------------------------------------------------------
+# Import & Execution
+# ---------------------------------------------------------------------------
+
+def _import_module(module_path, chain):
+	"""Import a dotted module path and return the module object.
+
+	Project-script contexts (Designer, Script Console) import natively.
+	8.3 WebDev route contexts carry NO project-script classloader
+	(live-pinned: `__import__` raises ImportError for every project
+	package) - there the FILESYSTEM fallback resolves the module's
+	code.py under the discovered bases, execs it into a fresh module,
+	and registers it in sys.modules (the same seeding the routes do
+	for the framework itself).
+
+	Args:
+		module_path: Dotted module path
+
+	Returns:
+		module object
+	"""
+	parts = module_path.split(".")
+	try:
+		mod = __import__(module_path)
+		# __import__ returns the top-level module; traverse to the leaf
+		for part in parts[1:]:
+			mod = getattr(mod, part)
+		return mod
+	except ImportError:
+		import sys
+		import types
+		if module_path in sys.modules:
+			return sys.modules[module_path]
+		rel_path = "/".join(parts)
+		for base_dir in _script_bases(chain):
+			code_file = File(File(base_dir, rel_path), "code.py")
+			if code_file.exists():
+				source = open(code_file.getAbsolutePath()).read()
+				module = types.ModuleType(module_path)
+				try:
+					exec(source, module.__dict__)
+				except Exception:
+					# Never cache a partial module (review round): a
+					# half-executed module in sys.modules would satisfy
+					# later runs WITHOUT executing its source.
+					sys.modules.pop(module_path, None)
+					raise
+				sys.modules[module_path] = module
+				# Attach to the parent package so `from pkg import mod`
+				# resolves for later imports too.
+				if len(parts) > 1:
+					parent = sys.modules.get(".".join(parts[:-1]))
+					if parent is not None:
+						setattr(parent, parts[-1], module)
+				return module
+		raise
+
+
+def _run_single_test(name, func):
+	"""Execute a single test function and return its result.
+
+	Handles @skip, @expected_error decorators, and captures exceptions.
+
+	Args:
+		name: Test function name
+		func: The test function
+
+	Returns:
+		dict: {name, status, message, traceback, duration_ms}
+	"""
+	# Check for skip
+	if getattr(func, "_skip", False):
+		reason = getattr(func, "_skip_reason", "")
+		return {
+			"name": name,
+			"status": "skipped",
+			"message": reason,
+			"traceback": None,
+			"duration_ms": 0,
+		}
+
+	expected_error = getattr(func, "_expected_error", None)
+
+	t0 = time.time()
+	try:
+		func()
+		elapsed = int((time.time() - t0) * 1000)
+
+		if expected_error is not None:
+			# Expected an exception but none was raised
+			return {
+				"name": name,
+				"status": "failed",
+				"message": "Expected %s to be raised" % expected_error.__name__,
+				"traceback": None,
+				"duration_ms": elapsed,
+			}
+
+		return {
+			"name": name,
+			"status": "passed",
+			"message": None,
+			"traceback": None,
+			"duration_ms": elapsed,
+		}
+
+	except Exception as e:
+		elapsed = int((time.time() - t0) * 1000)
+
+		if expected_error is not None and isinstance(e, expected_error):
+			return {
+				"name": name,
+				"status": "passed",
+				"message": "Raised expected %s" % expected_error.__name__,
+				"traceback": None,
+				"duration_ms": elapsed,
+			}
+
+		# Determine if this is an assertion failure or an unexpected error
+		from testing.assertions import TestAssertionError
+		if isinstance(e, (TestAssertionError, AssertionError)):
+			status = "failed"
+		else:
+			status = "error"
+
+		return {
+			"name": name,
+			"status": status,
+			"message": str(e),
+			"traceback": traceback.format_exc(),
+			"duration_ms": elapsed,
+		}

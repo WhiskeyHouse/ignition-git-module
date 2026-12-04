@@ -1,0 +1,18 @@
+{
+  "framework_version": "2.0.0",
+  "framework_hash": "55c92da7b6699c5b6e9e2ab12899e690bfe8a0786d7b96c12e73427fc3b0d5c1",
+  "files": [
+    "testing/runner/code.py",
+    "testing/runner/resource.json",
+    "testing/assertions/code.py",
+    "testing/assertions/resource.json",
+    "testing/decorators/code.py",
+    "testing/decorators/resource.json",
+    "testing/helpers/code.py",
+    "testing/helpers/resource.json",
+    "testing/reporter/code.py",
+    "testing/reporter/resource.json",
+    "testing/__tests__/code.py",
+    "testing/__tests__/resource.json"
+  ]
+}
